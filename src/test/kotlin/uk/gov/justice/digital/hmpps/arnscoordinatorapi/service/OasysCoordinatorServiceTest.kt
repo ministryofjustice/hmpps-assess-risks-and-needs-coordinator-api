@@ -737,7 +737,7 @@ class OasysCoordinatorServiceTest {
       whenever(oasysVersionService.fetchVersion(planUuid, 5)).thenReturn(null)
 
       val exception = assertThrows<CoordinatorException> { service.getAssociations(oasysAssessmentPk, planVersion = 5) }
-      assertThat(exception.message).isEqualTo("OASys plan version not found for the provided entityUuid")
+      assertThat(exception.message).isEqualTo("OASys AAP_PLAN version not found for the provided entityUuid")
     }
 
     @Test
@@ -746,7 +746,7 @@ class OasysCoordinatorServiceTest {
       whenever(oasysVersionService.fetchVersion(sanUuid, 7)).thenReturn(null)
 
       val exception = assertThrows<CoordinatorException> { service.getAssociations(oasysAssessmentPk, assessmentVersion = 7) }
-      assertThat(exception.message).isEqualTo("OASys SAN version not found for the provided entityUuid")
+      assertThat(exception.message).isEqualTo("OASys AAP_SAN version not found for the provided entityUuid")
     }
   }
 

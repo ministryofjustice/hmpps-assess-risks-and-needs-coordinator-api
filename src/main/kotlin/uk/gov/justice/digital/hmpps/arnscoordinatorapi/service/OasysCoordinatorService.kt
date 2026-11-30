@@ -20,6 +20,7 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.Oasys
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.OasysVersionedEntityResponse
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.VersionsResponse
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.VersionsResponseFactory
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.events.CoordinatorEvent
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.events.OasysEventFactory
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.events.OasysEventPublisher
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.ConflictException
@@ -44,11 +45,11 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.requ
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.promise.then
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.AssessmentVersionQuery
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.DailyVersionsQuery
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.TimelineQuery
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.VersionDetails
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysAssociationEntity
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysEvent
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysVersionEntity
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -76,214 +77,82 @@ class OasysCoordinatorService(
         throw ConflictException("Cannot create due to conflicting associations: ${it.joinToString(", ")}")
       }
 
-    val resetPlan = requestData.newPeriodOfSupervision == "Y"
-    val includeSan = requestData.assessmentType == AssessmentType.SAN_SP
-
-    val createPlanCommand = if (requestData.previousOasysSpPk == null) {
-      sentencePlanService.create(requestData)
-    } else {
-      null
-    }
-
-    val createSanCommand = if (includeSan && requestData.previousOasysSanPk == null) {
-      strengthsAndNeedsService.create(requestData)
-    } else {
-      null
-    }
-
-    val commands = mutableListOf<CommandPromise<*>>()
     val response = OasysVersionedEntityResponse()
 
-    listOfNotNull(createPlanCommand, createSanCommand)
-      .forEach { command ->
-        command.then { result ->
-          val entityType = EntityType.fromAAPAssessmentType(command.assessmentType)
-
-          OasysAssociationEntity(
-            oasysAssessmentPk = requestData.oasysAssessmentPk,
-            entityType = entityType,
-            entityUuid = result.assessmentUuid,
-            regionPrisonCode = requestData.regionPrisonCode,
-          ).also(oasysAssociationsService::save)
-
-          oasysVersionService.createVersionFor(OasysEvent.CREATED, result.assessmentUuid)
-            .also { response.populate(it, entityType) }
-        }.run(commands::add)
-      }
-
-    // Process associations/versions for existing AAP assessment(s)
     listOfNotNull(
-      EntityType.AAP_PLAN.takeIf { createPlanCommand == null },
-      EntityType.AAP_SAN.takeIf { includeSan && createSanCommand == null },
-    ).forEach { entityType ->
-      val existingAssociation = oasysAssociationsService
-        .findAssociationsByPkAndType(requestData.previousPkFor(entityType), entityType)
-        .firstOrNull()
-        ?: throw NoAssociationsForEntityException(
-          entityType = entityType,
-          oasysPk = requestData.previousPkFor(entityType),
-        )
-
-      val oasysEvent = when {
-        entityType == EntityType.AAP_PLAN && resetPlan ->
-          OasysEvent.CREATED
-            .also {
-              sentencePlanService
-                .reset(requestData, existingAssociation.entityUuid)
-                .then {}
-                .run(commands::add)
-            }
-        else -> OasysEvent.CLONED
+      EntityType.AAP_PLAN,
+      EntityType.AAP_SAN.takeIf { requestData.assessmentType == AssessmentType.SAN_SP },
+    ).flatMap { entityType ->
+      when (val previousPk = requestData.previousPkFor(entityType)) {
+        null -> listOf(createAssessment(requestData, entityType, response))
+        else -> linkAssessment(requestData, entityType, previousPk, response)
       }
-
-      UpdateFlagsCommand(
-        assessmentUuid = existingAssociation.entityUuid,
-        flags = requestData.assessmentType.toFlags(),
-        user = requestData.userDetails.toAAPUser(),
-        timeline = Timeline(type = "FLAGS_UPDATED"),
-      ).then {
-        OasysAssociationEntity(
-          oasysAssessmentPk = requestData.oasysAssessmentPk,
-          entityType = entityType,
-          entityUuid = existingAssociation.entityUuid,
-          baseVersion = oasysVersionService
-            .createVersionFor(oasysEvent, existingAssociation.entityUuid)
-            .also { response.populate(it, entityType) }
-            .version,
-          regionPrisonCode = requestData.regionPrisonCode,
-        ).run(oasysAssociationsService::save)
-      }.run(commands::add)
-    }
-
-    aapApi.dispatch(commands)
+    }.run(aapApi::dispatch)
 
     oasysEventPublisher.publish(oasysEventFactory.createVersionEvent(requestData, response))
 
     return response
   }
 
-  @Transactional
-  fun get(oasysAssessmentPk: String): OasysGetResponse {
-    val associations = oasysAssociationsService.findAssociationsByPk(oasysAssessmentPk)
+  private fun createAssessment(
+    requestData: OasysCreateRequest,
+    entityType: EntityType,
+    response: OasysVersionedEntityResponse,
+  ): CommandPromise<*> = when (entityType) {
+    EntityType.AAP_PLAN -> sentencePlanService.create(requestData)
+    EntityType.AAP_SAN -> strengthsAndNeedsService.create(requestData)
+  }.then { result ->
+    OasysAssociationEntity(
+      oasysAssessmentPk = requestData.oasysAssessmentPk,
+      entityType = entityType,
+      entityUuid = result.assessmentUuid,
+      regionPrisonCode = requestData.regionPrisonCode,
+    ).run(oasysAssociationsService::save)
 
-    if (associations.isEmpty()) {
-      throw NoAssociationsException(oasysAssessmentPk)
-    }
-
-    return fetchLatest(associations)
+    oasysVersionService.createVersionFor(OasysEvent.CREATED, result.assessmentUuid)
+      .also { response.populate(it, entityType) }
   }
 
-  private fun fetchLatest(associations: List<OasysAssociationEntity>): OasysGetResponse {
-    val response = OasysGetResponse()
+  private fun linkAssessment(
+    request: OasysCreateRequest,
+    entityType: EntityType,
+    previousPk: String,
+    response: OasysVersionedEntityResponse,
+  ): List<CommandPromise<*>> {
+    val existingAssociation = oasysAssociationsService
+      .findAssociationsByPkAndType(previousPk, entityType)
+      .firstOrNull()
+      ?: throw NoAssociationsForEntityException(entityType = entityType, oasysPk = previousPk)
 
-    EntityType.entries
-      .mapNotNull { entityType -> associations.firstOrNull { it.entityType == entityType } }
-      .map { association ->
-        AssessmentVersionQuery(
-          user = coordinatorUser,
-          assessmentIdentifier = AssessmentIdentifier(association.entityUuid),
-          timestamp = clock.now(),
-        ).then { result ->
-          when (association.entityType) {
-            EntityType.AAP_PLAN -> response.withPlan(result)
-            EntityType.AAP_SAN -> response.withSan(result)
-            null -> throw MissingEntityTypeException(association)
-          }
-        }
-      }
-      .run(aapApi::query)
+    val resetPlan = entityType == EntityType.AAP_PLAN && request.newPeriodOfSupervision == "Y"
 
-    return response
-  }
+    val commands: MutableList<CommandPromise<*>> = UpdateFlagsCommand(
+      assessmentUuid = existingAssociation.entityUuid,
+      flags = request.assessmentType.toFlags(),
+      user = request.userDetails.toAAPUser(),
+      timeline = Timeline(type = "FLAGS_UPDATED"),
+    ).then {
+      OasysAssociationEntity(
+        oasysAssessmentPk = request.oasysAssessmentPk,
+        entityType = entityType,
+        entityUuid = existingAssociation.entityUuid,
+        baseVersion = oasysVersionService
+          .createVersionFor(if (resetPlan) OasysEvent.CREATED else OasysEvent.CLONED, existingAssociation.entityUuid)
+          .also { response.populate(it, entityType) }
+          .version,
+        regionPrisonCode = request.regionPrisonCode,
+      ).run(oasysAssociationsService::save)
+    }.run(::mutableListOf)
 
-  @Transactional
-  fun lock(
-    request: OasysGenericRequest,
-    oasysAssessmentPk: String,
-  ): OasysVersionedEntityResponse {
-    val associations = oasysAssociationsService.findAssociationsByPk(oasysAssessmentPk)
-
-    if (associations.isEmpty()) {
-      throw NoAssociationsException(oasysAssessmentPk)
+    if (resetPlan) {
+      sentencePlanService.reset(request, existingAssociation.entityUuid).then {}.run(commands::add)
     }
 
-    val response = OasysVersionedEntityResponse()
-
-    associations.forEach { association ->
-      oasysVersionService.createVersionFor(OasysEvent.LOCKED, association.entityUuid)
-        .also { response.populate(it, association.entityType ?: throw MissingEntityTypeException(association)) }
-    }
-
-    associations.firstOrNull { it.entityType == EntityType.AAP_PLAN }?.let { planAssociation ->
-      oasysEventPublisher.publish(oasysEventFactory.lockVersionEvent(planAssociation, response))
-    }
-
-    log.info("Assessments locked by user ${request.userDetails.id}: ${associations.map { it.entityUuid }.joinToString()}")
-
-    return response
+    return commands
   }
 
   @Transactional
-  fun sign(
-    request: OasysSignRequest,
-    oasysAssessmentPk: String,
-  ): OasysVersionedEntityResponse {
-    val associations = oasysAssociationsService.findAssociationsByPk(oasysAssessmentPk)
-
-    if (associations.isEmpty()) {
-      throw NoAssociationsException(oasysAssessmentPk)
-    }
-
-    val response = OasysVersionedEntityResponse()
-
-    associations.forEach { association ->
-      when (request.signType) {
-        SignType.SELF -> oasysVersionService.createVersionFor(OasysEvent.SELF_SIGNED, association.entityUuid)
-        SignType.COUNTERSIGN -> oasysVersionService.createVersionFor(OasysEvent.AWAITING_COUNTERSIGN, association.entityUuid)
-      }.also { oasysVersion ->
-        response.populate(oasysVersion, association.entityType ?: throw MissingEntityTypeException(association))
-      }
-    }
-
-    associations.firstOrNull { it.entityType == EntityType.AAP_PLAN }?.let { planAssociation ->
-      oasysEventPublisher.publish(
-        oasysEventFactory.signVersionEvent(planAssociation, request, response),
-      )
-    }
-
-    return response
-  }
-
-  @Transactional
-  fun rollback(
-    request: OasysRollbackRequest,
-    oasysAssessmentPk: String,
-  ): OasysVersionedEntityResponse {
-    val associations = oasysAssociationsService.findAssociationsByPk(oasysAssessmentPk)
-
-    if (associations.isEmpty()) {
-      throw NoAssociationsException(oasysAssessmentPk)
-    }
-
-    val response = OasysVersionedEntityResponse()
-
-    associations.forEach { association ->
-      val entityType = association.entityType ?: throw MissingEntityTypeException(association)
-      val version = when (entityType) {
-        EntityType.AAP_PLAN -> request.sentencePlanVersionNumber
-        EntityType.AAP_SAN -> request.sanVersionNumber
-      } ?: throw CoordinatorException("$entityType version does not exist on the request")
-
-      oasysVersionService.updateVersion(OasysEvent.ROLLED_BACK, association.entityUuid, version)
-        .also { response.populate(it, association.entityType ?: throw MissingEntityTypeException(association)) }
-    }
-
-    associations.firstOrNull { it.entityType == EntityType.AAP_PLAN }?.let { planAssociation ->
-      oasysEventPublisher.publish(oasysEventFactory.rollbackVersionEvent(planAssociation, response))
-    }
-
-    return response
-  }
+  fun get(oasysAssessmentPk: String): OasysGetResponse = fetchLatest(associationsFor(oasysAssessmentPk))
 
   @Transactional
   fun getByEntityId(entityUuid: UUID, entityType: EntityType): OasysGetResponse {
@@ -297,134 +166,80 @@ class OasysCoordinatorService(
     return fetchLatest(listOf(association))
   }
 
-  @Transactional
-  fun getVersionsByEntityId(entityUuid: UUID): VersionsResponse {
-    val oasysAssessmentPk = oasysAssociationsService.findOasysPkByEntityId(entityUuid)
-      ?: throw NoAssociationsForEntityUuidException(entityUuid)
+  private fun fetchLatest(associations: List<OasysAssociationEntity>): OasysGetResponse {
+    val response = OasysGetResponse()
 
-    val versionsResponseFactory = VersionsResponseFactory()
-
-    val associations = oasysAssociationsService.findAssociationsByPk(oasysAssessmentPk)
-
-    val queries = mutableListOf<QueryPromise<*>>()
-
-    val oasysVersionsByType = mutableMapOf<EntityType, List<VersionDetails>>()
-    val aapVersionsByType = mutableMapOf<EntityType, List<VersionDetails>>()
-
-    associations.forEach { association ->
-      val entityType = association.entityType ?: throw MissingEntityTypeException(association)
-
-      oasysVersionsByType[entityType] = oasysVersionService.fetchAllForEntityUuid(association.entityUuid).map {
-        VersionDetails(
-          uuid = it.uuid,
-          version = if (it.version > 1000L) it.version else it.updatedAt.toInstant(ZoneOffset.UTC).toEpochMilli(),
-          createdAt = it.createdAt,
-          updatedAt = it.updatedAt,
-          status = it.createdBy.name,
-          planAgreementStatus = if (entityType == EntityType.AAP_PLAN) "" else null,
-          entityType = entityType,
-        )
-      }
-
-      queries.add(
-        DailyVersionsQuery(
+    EntityType.entries
+      .mapNotNull { entityType -> associations.firstOrNull { it.entityType == entityType } }
+      .map { association ->
+        AssessmentVersionQuery(
           user = coordinatorUser,
           assessmentIdentifier = AssessmentIdentifier(association.entityUuid),
+          timestamp = clock.now(),
         ).then { result ->
-          aapVersionsByType[entityType] = result.versions.map {
-            VersionDetails(
-              uuid = it.lastTimelineItemUuid,
-              version = it.updatedAt.toInstant(ZoneOffset.UTC).toEpochMilli(),
-              createdAt = it.createdAt,
-              updatedAt = it.updatedAt,
-              status = "UNSIGNED",
-              planAgreementStatus = if (entityType == EntityType.AAP_PLAN) "" else null,
-              entityType = entityType,
-            )
-          }
-        },
-      )
-
-      if (entityType == EntityType.AAP_PLAN) {
-        queries.add(
-          TimelineQuery(
-            user = coordinatorUser,
-            assessmentIdentifier = AssessmentIdentifier(association.entityUuid),
-            pageSize = 99999,
-            includeCustomTypes = setOf("PLAN_AGREEMENT_STATUS_CHANGED"),
-          ).then { result ->
-            aapVersionsByType[entityType] = result.timeline
-              .filter { it.customData?.get("status") == "AGREED" }
-              .map { timelineItem ->
-                VersionDetails(
-                  uuid = timelineItem.uuid,
-                  version = timelineItem.timestamp.toInstant(ZoneOffset.UTC).toEpochMilli(),
-                  createdAt = timelineItem.timestamp,
-                  updatedAt = timelineItem.timestamp,
-                  status = "UNSIGNED",
-                  planAgreementStatus = "AGREED",
-                  entityType = entityType,
-                )
-              }.plus(aapVersionsByType[entityType].orEmpty())
-          },
-        )
-      }
-    }
-
-    aapApi.query(queries)
-
-    oasysVersionsByType.forEach { (entityType, oasysVersions) ->
-      (oasysVersions + aapVersionsByType[entityType].orEmpty())
-        .groupBy { it.updatedAt }
-        .values
-        .map { versions ->
-          versions.reduce { acc, next ->
-            acc.copy(
-              status = acc.status.ifBlank { next.status },
-              planAgreementStatus = when (entityType) {
-                EntityType.AAP_PLAN -> acc.planAgreementStatus?.takeIf { it.isNotBlank() } ?: next.planAgreementStatus
-                else -> null
-              },
-            )
+          when (association.requiredEntityType) {
+            EntityType.AAP_PLAN -> response.withPlan(result)
+            EntityType.AAP_SAN -> response.withSan(result)
           }
         }
-        .run(versionsResponseFactory::addVersions)
-    }
+      }
+      .run(aapApi::query)
 
-    return versionsResponseFactory.getVersionsResponse()
+    return response
   }
 
   @Transactional
-  fun getAssociations(oasysAssessmentPk: String, planVersion: Long? = null, assessmentVersion: Long? = null): OasysAssociationsResponse {
-    val associations = oasysAssociationsService.findAssociationsByPk(oasysAssessmentPk)
+  fun lock(
+    request: OasysGenericRequest,
+    oasysAssessmentPk: String,
+  ): OasysVersionedEntityResponse {
+    val associations = associationsFor(oasysAssessmentPk)
 
-    if (associations.isEmpty()) {
-      throw NoAssociationsException(oasysAssessmentPk)
+    val response = associations.versionEach { oasysVersionService.createVersionFor(OasysEvent.LOCKED, it.entityUuid) }
+
+    associations.plan()?.let { oasysEventPublisher.publish(oasysEventFactory.lockVersionEvent(it, response)) }
+
+    log.info("Assessments locked by user ${request.userDetails.id}: ${associations.map { it.entityUuid }.joinToString()}")
+
+    return response
+  }
+
+  @Transactional
+  fun sign(
+    request: OasysSignRequest,
+    oasysAssessmentPk: String,
+  ): OasysVersionedEntityResponse {
+    val associations = associationsFor(oasysAssessmentPk)
+
+    val event = when (request.signType) {
+      SignType.SELF -> OasysEvent.SELF_SIGNED
+      SignType.COUNTERSIGN -> OasysEvent.AWAITING_COUNTERSIGN
+    }
+    val response = associations.versionEach { oasysVersionService.createVersionFor(event, it.entityUuid) }
+
+    associations.plan()?.let { oasysEventPublisher.publish(oasysEventFactory.signVersionEvent(it, request, response)) }
+
+    return response
+  }
+
+  @Transactional
+  fun rollback(
+    request: OasysRollbackRequest,
+    oasysAssessmentPk: String,
+  ): OasysVersionedEntityResponse {
+    val associations = associationsFor(oasysAssessmentPk)
+
+    val response = associations.versionEach { association ->
+      val entityType = association.requiredEntityType
+      val version = when (entityType) {
+        EntityType.AAP_PLAN -> request.sentencePlanVersionNumber
+        EntityType.AAP_SAN -> request.sanVersionNumber
+      } ?: throw CoordinatorException("$entityType version does not exist on the request")
+
+      oasysVersionService.updateVersion(OasysEvent.ROLLED_BACK, association.entityUuid, version)
     }
 
-    val response = OasysAssociationsResponse()
-
-    associations.forEach { association ->
-      when (association.entityType) {
-        EntityType.AAP_SAN -> response.apply {
-          sanAssessmentId = association.entityUuid
-          assessmentVersion?.let { version ->
-            sanAssessmentVersion = oasysVersionService.fetchVersion(association.entityUuid, version)?.getEpochVersion()
-              ?: throw CoordinatorException("OASys SAN version not found for the provided entityUuid")
-          }
-        }
-
-        EntityType.AAP_PLAN -> response.apply {
-          sentencePlanId = association.entityUuid
-          planVersion?.let { version ->
-            sentencePlanVersion = oasysVersionService.fetchVersion(association.entityUuid, version)?.getEpochVersion()
-              ?: throw CoordinatorException("OASys plan version not found for the provided entityUuid")
-          }
-        }
-
-        null -> throw MissingEntityTypeException(association)
-      }
-    }
+    associations.plan()?.let { oasysEventPublisher.publish(oasysEventFactory.rollbackVersionEvent(it, response)) }
 
     return response
   }
@@ -434,83 +249,117 @@ class OasysCoordinatorService(
     oasysAssessmentPk: String,
     request: OasysCounterSignRequest,
   ): OasysVersionedEntityResponse {
-    val associations = oasysAssociationsService.findAssociationsByPk(oasysAssessmentPk)
+    val associations = associationsFor(oasysAssessmentPk)
 
-    if (associations.isEmpty()) {
-      throw NoAssociationsException(oasysAssessmentPk)
+    val event = when (request.outcome) {
+      CounterSignOutcome.COUNTERSIGNED -> OasysEvent.COUNTERSIGNED
+      CounterSignOutcome.AWAITING_DOUBLE_COUNTERSIGN -> OasysEvent.AWAITING_DOUBLE_COUNTERSIGN
+      CounterSignOutcome.DOUBLE_COUNTERSIGNED -> OasysEvent.DOUBLE_COUNTERSIGNED
+      CounterSignOutcome.REJECTED -> OasysEvent.REJECTED
     }
-
-    val response = OasysVersionedEntityResponse()
-
-    associations.forEach { association ->
-      val entityType = association.entityType ?: throw MissingEntityTypeException(association)
+    val response = associations.versionEach { association ->
+      val entityType = association.requiredEntityType
       val version = when (entityType) {
         EntityType.AAP_PLAN -> request.sentencePlanVersionNumber
         EntityType.AAP_SAN -> request.sanVersionNumber
       } ?: throw CoordinatorException("Unable to countersign, no version number provided for $entityType entity ${association.entityUuid}")
 
-      when (request.outcome) {
-        CounterSignOutcome.COUNTERSIGNED -> oasysVersionService.updateVersion(
-          OasysEvent.COUNTERSIGNED,
-          association.entityUuid,
-          version,
-        )
+      oasysVersionService.updateVersion(event, association.entityUuid, version)
+    }
 
-        CounterSignOutcome.AWAITING_DOUBLE_COUNTERSIGN -> oasysVersionService.updateVersion(
-          OasysEvent.AWAITING_DOUBLE_COUNTERSIGN,
-          association.entityUuid,
-          version,
-        )
+    associations.plan()?.let { oasysEventPublisher.publish(oasysEventFactory.counterSignVersionEvent(it, request, response)) }
 
-        CounterSignOutcome.DOUBLE_COUNTERSIGNED -> oasysVersionService.updateVersion(
-          OasysEvent.DOUBLE_COUNTERSIGNED,
-          association.entityUuid,
-          version,
-        )
+    return response
+  }
 
-        CounterSignOutcome.REJECTED -> oasysVersionService.updateVersion(OasysEvent.REJECTED, association.entityUuid, version)
-      }.also { oasysVersion ->
-        response.populate(oasysVersion, entityType)
+  @Transactional
+  fun getVersionsByEntityId(entityUuid: UUID): VersionsResponse {
+    val oasysAssessmentPk = oasysAssociationsService.findOasysPkByEntityId(entityUuid)
+      ?: throw NoAssociationsForEntityUuidException(entityUuid)
+
+    val oasysVersions = mutableMapOf<EntityType, List<VersionDetails>>()
+    val agreedVersions = mutableMapOf<EntityType, List<VersionDetails>>()
+    val dailyVersions = mutableMapOf<EntityType, List<VersionDetails>>()
+    val queries = mutableListOf<QueryPromise<*>>()
+
+    oasysAssociationsService.findAssociationsByPk(oasysAssessmentPk).forEach { association ->
+      val entityType = association.requiredEntityType
+
+      oasysVersions[entityType] = oasysVersionService.fetchAllForEntityUuid(association.entityUuid)
+        .map { VersionDetails.from(it, entityType) }
+
+      queries += DailyVersionsQuery(
+        user = coordinatorUser,
+        assessmentIdentifier = AssessmentIdentifier(association.entityUuid),
+      ).then { result -> dailyVersions[entityType] = result.versions.map { VersionDetails.from(it, entityType) } }
+
+      if (entityType == EntityType.AAP_PLAN) {
+        queries += sentencePlanService.agreements(association.entityUuid, coordinatorUser)
+          .then { result -> agreedVersions[entityType] = result.toAgreedVersions() }
       }
     }
 
-    associations.firstOrNull { it.entityType == EntityType.AAP_PLAN }?.let { planAssociation ->
-      oasysEventPublisher.publish(oasysEventFactory.counterSignVersionEvent(planAssociation, request, response))
+    aapApi.query(queries)
+
+    val versionsResponseFactory = VersionsResponseFactory()
+
+    oasysVersions.forEach { (entityType, versions) ->
+      (versions + agreedVersions[entityType].orEmpty() + dailyVersions[entityType].orEmpty())
+        .groupBy { it.updatedAt }
+        .values
+        .map { it.reduce(VersionDetails::mergedWith) }
+        .run(versionsResponseFactory::addVersions)
+    }
+
+    return versionsResponseFactory.getVersionsResponse()
+  }
+
+  @Transactional
+  fun getAssociations(oasysAssessmentPk: String, planVersion: Long? = null, assessmentVersion: Long? = null): OasysAssociationsResponse {
+    val response = OasysAssociationsResponse()
+
+    associationsFor(oasysAssessmentPk).forEach { association ->
+      when (association.requiredEntityType) {
+        EntityType.AAP_SAN -> response.apply {
+          sanAssessmentId = association.entityUuid
+          assessmentVersion?.let { sanAssessmentVersion = epochVersionOf(association, it) }
+        }
+
+        EntityType.AAP_PLAN -> response.apply {
+          sentencePlanId = association.entityUuid
+          planVersion?.let { sentencePlanVersion = epochVersionOf(association, it) }
+        }
+      }
     }
 
     return response
   }
+
+  private fun epochVersionOf(association: OasysAssociationEntity, version: Long) = oasysVersionService
+    .fetchVersion(association.entityUuid, version)
+    ?.getEpochVersion()
+    ?: throw CoordinatorException("OASys ${association.entityType} version not found for the provided entityUuid")
 
   @Transactional
   fun softDelete(
     request: OasysGenericRequest,
     oasysAssessmentPk: String,
   ): OasysVersionedEntityResponse {
-    val associations = oasysAssociationsService.findAssociationsByPk(oasysAssessmentPk)
-
-    if (associations.isEmpty()) {
-      throw NoAssociationsException(oasysAssessmentPk)
-    }
-
     val response = OasysVersionedEntityResponse()
     val commands = mutableListOf<Command<*>>()
-    val onSuccess = mutableListOf<() -> Unit>()
+    val events = mutableListOf<CoordinatorEvent>()
 
-    associations.forEach { association ->
-      val entityType = association.entityType ?: throw MissingEntityTypeException(association)
-
+    associationsFor(oasysAssessmentPk).forEach { association ->
+      val entityType = association.requiredEntityType
       val versionFrom = association.baseVersion
-      val versionTo = oasysAssociationsService
-        .findAllIncludingDeleted(association.entityUuid)
-        .filter { it.createdAt > association.createdAt }
-        .minByOrNull { it.createdAt }?.baseVersion
+      val versionTo = association.versionTo()
 
       if (versionTo == null) {
-        SoftDeleteAssessmentCommand(
+        commands += SoftDeleteAssessmentCommand(
           assessmentUuid = association.entityUuid,
           user = request.userDetails.toAAPUser(),
-          pointInTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(versionFrom), ZoneOffset.UTC),
-        ).run(commands::add)
+          pointInTime = versionFrom.toUtcDateTime(),
+        )
       }
 
       oasysVersionService.softDeleteVersions(association.entityUuid, versionFrom, versionTo)
@@ -519,14 +368,12 @@ class OasysCoordinatorService(
       association.apply { deleted = true }.run(oasysAssociationsService::save)
 
       if (entityType == EntityType.AAP_PLAN) {
-        onSuccess.add {
-          oasysEventPublisher.publish(oasysEventFactory.softDeleteEvent(association, versionTo))
-        }
+        events += oasysEventFactory.softDeleteEvent(association, versionTo)
       }
     }
 
     commands.ifEmpty { null }?.run(aapApi::dispatch)
-    onSuccess.forEach { it() }
+    events.forEach(oasysEventPublisher::publish)
 
     return response
   }
@@ -537,32 +384,26 @@ class OasysCoordinatorService(
     oasysAssessmentPk: String,
   ): OasysVersionedEntityResponse {
     val associations = oasysAssociationsService.findDeletedAssociations(oasysAssessmentPk)
-
-    if (associations.isEmpty()) {
-      throw NoDeletedAssociationsException(oasysAssessmentPk)
-    }
+      .ifEmpty { throw NoDeletedAssociationsException(oasysAssessmentPk) }
 
     val response = OasysVersionedEntityResponse()
     val commands = mutableListOf<Command<*>>()
-    val onSuccess = mutableListOf<() -> Unit>()
+    val events = mutableListOf<CoordinatorEvent>()
 
     associations.forEach { association ->
-      val entityType = association.entityType ?: throw MissingEntityTypeException(association)
-
+      val entityType = association.requiredEntityType
       val versionFrom = association.baseVersion
-      val versionTo = oasysAssociationsService
-        .findAllIncludingDeleted(association.entityUuid)
-        .filter { it.createdAt > association.createdAt }.minByOrNull { it.createdAt }?.baseVersion
+      val versionTo = association.versionTo()
 
       if (versionTo == null) {
         oasysVersionService.findDeletedVersions(association.entityUuid, versionFrom, versionTo)
           .ifEmpty { throw ConflictException("No deleted versions found to undelete for entity ${association.entityUuid}") }
 
-        UndeleteAssessmentCommand(
+        commands += UndeleteAssessmentCommand(
           assessmentUuid = association.entityUuid,
           user = request.userDetails.toAAPUser(),
-          pointInTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(versionFrom), ZoneOffset.UTC),
-        ).run(commands::add)
+          pointInTime = versionFrom.toUtcDateTime(),
+        )
       }
 
       oasysVersionService.undeleteVersions(association.entityUuid, versionFrom, versionTo)
@@ -571,14 +412,12 @@ class OasysCoordinatorService(
       association.apply { deleted = false }.run(oasysAssociationsService::save)
 
       if (entityType == EntityType.AAP_PLAN) {
-        onSuccess.add {
-          oasysEventPublisher.publish(oasysEventFactory.undeleteEvent(association, versionTo))
-        }
+        events += oasysEventFactory.undeleteEvent(association, versionTo)
       }
     }
 
     commands.ifEmpty { null }?.run(aapApi::dispatch)
-    onSuccess.forEach { it() }
+    events.forEach(oasysEventPublisher::publish)
 
     return response
   }
@@ -629,7 +468,28 @@ class OasysCoordinatorService(
     return OasysMessageResponse("Successfully processed all ${request.merge.size} merge elements")
   }
 
+  private fun associationsFor(oasysAssessmentPk: String) = oasysAssociationsService
+    .findAssociationsByPk(oasysAssessmentPk)
+    .ifEmpty { throw NoAssociationsException(oasysAssessmentPk) }
+
+  private fun OasysAssociationEntity.versionTo() = oasysAssociationsService
+    .findAllIncludingDeleted(entityUuid)
+    .filter { it.createdAt > createdAt }
+    .minByOrNull { it.createdAt }
+    ?.baseVersion
+
   private companion object {
     private val log = LoggerFactory.getLogger(this::class.java)
   }
 }
+
+private val OasysAssociationEntity.requiredEntityType: EntityType
+  get() = entityType ?: throw MissingEntityTypeException(this)
+
+private fun List<OasysAssociationEntity>.plan() = firstOrNull { it.entityType == EntityType.AAP_PLAN }
+
+private fun List<OasysAssociationEntity>.versionEach(version: (OasysAssociationEntity) -> OasysVersionEntity) = OasysVersionedEntityResponse().also { response ->
+  forEach { association -> response.populate(version(association), association.requiredEntityType) }
+}
+
+private fun Long.toUtcDateTime() = LocalDateTime.ofInstant(Instant.ofEpochMilli(this), ZoneOffset.UTC)

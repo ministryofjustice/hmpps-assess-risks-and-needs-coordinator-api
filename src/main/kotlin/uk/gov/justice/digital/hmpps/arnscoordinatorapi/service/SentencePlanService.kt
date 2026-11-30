@@ -4,13 +4,19 @@ import org.springframework.stereotype.Service
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.OasysCreateRequest
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.OasysGetResponse
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.CoordinatorException
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.AAPUser
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.AssessmentIdentifier
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.CreateAssessmentCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.PropertyValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateAssessmentPropertiesCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.hook.StartNewPeriodOfSupervision
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.TimelineQuery
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.AssessmentVersionQueryResult
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.SingleValue
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.TimelineQueryResult
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.AAPAssessmentType
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.VersionDetails
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.plan.PlanState
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.plan.PlanType
 import java.time.ZoneOffset
@@ -34,7 +40,28 @@ class SentencePlanService {
     user = request.userDetails.toAAPUser(),
     hooks = listOf(StartNewPeriodOfSupervision),
   )
+
+  fun agreements(planUuid: UUID, user: AAPUser) = TimelineQuery(
+    user = user,
+    assessmentIdentifier = AssessmentIdentifier(planUuid),
+    pageSize = 99999,
+    includeCustomTypes = setOf("PLAN_AGREEMENT_STATUS_CHANGED"),
+  )
 }
+
+fun TimelineQueryResult.toAgreedVersions() = timeline
+  .filter { it.customData?.get("status") == "AGREED" }
+  .map {
+    VersionDetails(
+      uuid = it.uuid,
+      version = it.timestamp.toInstant(ZoneOffset.UTC).toEpochMilli(),
+      createdAt = it.timestamp,
+      updatedAt = it.timestamp,
+      status = "UNSIGNED",
+      planAgreementStatus = "AGREED",
+      entityType = EntityType.AAP_PLAN,
+    )
+  }
 
 fun OasysGetResponse.withPlan(data: AssessmentVersionQueryResult) {
   this.sentencePlanId = data.assessmentUuid
