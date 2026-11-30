@@ -231,10 +231,8 @@ class OasysCoordinatorService(
 
     val response = associations.versionEach { association ->
       val entityType = association.requiredEntityType
-      val version = when (entityType) {
-        EntityType.AAP_PLAN -> request.sentencePlanVersionNumber
-        EntityType.AAP_SAN -> request.sanVersionNumber
-      } ?: throw CoordinatorException("$entityType version does not exist on the request")
+      val version = request.versionFor(entityType)
+        ?: throw CoordinatorException("$entityType version does not exist on the request")
 
       oasysVersionService.updateVersion(OasysEvent.ROLLED_BACK, association.entityUuid, version)
     }
@@ -259,10 +257,8 @@ class OasysCoordinatorService(
     }
     val response = associations.versionEach { association ->
       val entityType = association.requiredEntityType
-      val version = when (entityType) {
-        EntityType.AAP_PLAN -> request.sentencePlanVersionNumber
-        EntityType.AAP_SAN -> request.sanVersionNumber
-      } ?: throw CoordinatorException("Unable to countersign, no version number provided for $entityType entity ${association.entityUuid}")
+      val version = request.versionFor(entityType)
+        ?: throw CoordinatorException("Unable to countersign, no version number provided for $entityType entity ${association.entityUuid}")
 
       oasysVersionService.updateVersion(event, association.entityUuid, version)
     }
