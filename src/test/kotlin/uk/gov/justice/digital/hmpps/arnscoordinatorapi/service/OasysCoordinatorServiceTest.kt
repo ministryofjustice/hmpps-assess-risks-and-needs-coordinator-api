@@ -37,7 +37,6 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.dto.Su
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.events.CoordinatorEvent
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.events.DeleteFlagUpdatePayload
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.events.OasysEventFactory
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.events.OasysEventPublisher
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.events.VersionPayload
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.ConflictException
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.CoordinatorException
