@@ -17,7 +17,6 @@ import java.util.UUID
 
 @Service
 class SentencePlanService {
-
   fun create(request: OasysCreateRequest) = CreateAssessmentCommand(
     assessmentType = AAPAssessmentType.SENTENCE_PLAN.name,
     formVersion = "v1.0",
@@ -29,26 +28,26 @@ class SentencePlanService {
     user = request.userDetails.toAAPUser(),
   )
 
-  fun fetch(data: AssessmentVersionQueryResult, response: OasysGetResponse) {
-    response.sentencePlanId = data.assessmentUuid
-    response.sentencePlanVersion = data.updatedAt.toInstant(ZoneOffset.UTC).toEpochMilli()
-    response.planType = (data.properties["PLAN_TYPE"] as? SingleValue)?.let { PlanType.valueOf(it.value) }
-      ?: throw CoordinatorException("No value for PLAN_TYPE for entity ${data.assessmentUuid}")
-    response.planComplete = data.collections
-      .find { it.name == "PLAN_AGREEMENTS" }
-      ?.items
-      ?.maxByOrNull { it.updatedAt }
-      ?.let { (it.properties["status"] as? SingleValue) }
-      ?.value
-      ?.takeIf { it != "DRAFT" }
-      ?.let { PlanState.COMPLETE }
-      ?: PlanState.INCOMPLETE
-    response.lastUpdatedTimestampSP = data.updatedAt
-  }
-
   fun reset(request: OasysCreateRequest, entityUuid: UUID) = UpdateAssessmentPropertiesCommand(
     assessmentUuid = entityUuid,
     user = request.userDetails.toAAPUser(),
     hooks = listOf(), // TODO: add ze hook
   )
+}
+
+fun OasysGetResponse.withPlan(data: AssessmentVersionQueryResult) {
+  this.sentencePlanId = data.assessmentUuid
+  this.sentencePlanVersion = data.updatedAt.toInstant(ZoneOffset.UTC).toEpochMilli()
+  this.planType = (data.properties["PLAN_TYPE"] as? SingleValue)?.let { PlanType.valueOf(it.value) }
+    ?: throw CoordinatorException("No value for PLAN_TYPE for entity ${data.assessmentUuid}")
+  this.planComplete = data.collections
+    .find { it.name == "PLAN_AGREEMENTS" }
+    ?.items
+    ?.maxByOrNull { it.updatedAt }
+    ?.let { (it.properties["status"] as? SingleValue) }
+    ?.value
+    ?.takeIf { it != "DRAFT" }
+    ?.let { PlanState.COMPLETE }
+    ?: PlanState.INCOMPLETE
+  this.lastUpdatedTimestampSP = data.updatedAt
 }

@@ -39,15 +39,12 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.requ
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UndeleteAssessmentCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateAssessmentPropertiesCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateFlagsCommand
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.promise.CommandPromise
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.promise.QueryPromise
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.promise.then
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.AssessmentVersionQuery
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.DailyVersionsQuery
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.Query
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.TimelineQuery
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.command.CreateAssessmentCommandResult
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.AssessmentVersionQueryResult
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.DailyVersionsQueryResult
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.QueryResult
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.TimelineQueryResult
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.VersionDetails
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysAssociationEntity
@@ -79,31 +76,45 @@ class OasysCoordinatorService(
         throw ConflictException("Cannot create due to conflicting associations: ${it.joinToString(", ")}")
       }
 
-    val commands = mutableListOf<Command>()
-
     val resetPlan = requestData.newPeriodOfSupervision == "Y"
-    val includeSAN = requestData.assessmentType == AssessmentType.SAN_SP
+    val includeSan = requestData.assessmentType == AssessmentType.SAN_SP
 
-    val createSPCommand = if (requestData.previousOasysSpPk == null) {
-      sentencePlanService.create(requestData).also(commands::add)
+    val createPlanCommand = if (requestData.previousOasysSpPk == null) {
+      sentencePlanService.create(requestData)
     } else {
       null
     }
 
-    val createSANCommand = if (includeSAN && requestData.previousOasysSanPk == null) {
-      strengthsAndNeedsService.create(requestData).also(commands::add)
+    val createSanCommand = if (includeSan && requestData.previousOasysSanPk == null) {
+      strengthsAndNeedsService.create(requestData)
     } else {
       null
     }
 
+    val commands = mutableListOf<CommandPromise<*>>()
     val response = OasysVersionedEntityResponse()
 
-    val onAfter = mutableListOf<() -> Unit>()
+    listOfNotNull(createPlanCommand, createSanCommand)
+      .forEach { command ->
+        command.then { result ->
+          val entityType = EntityType.fromAAPAssessmentType(command.assessmentType)
+
+          OasysAssociationEntity(
+            oasysAssessmentPk = requestData.oasysAssessmentPk,
+            entityType = entityType,
+            entityUuid = result.assessmentUuid,
+            regionPrisonCode = requestData.regionPrisonCode,
+          ).also(oasysAssociationsService::save)
+
+          oasysVersionService.createVersionFor(OasysEvent.CREATED, result.assessmentUuid)
+            .also { response.populate(it, entityType) }
+        }.run(commands::add)
+      }
 
     // Process associations/versions for existing AAP assessment(s)
     listOfNotNull(
-      EntityType.AAP_PLAN.takeIf { createSPCommand == null },
-      EntityType.AAP_SAN.takeIf { includeSAN && createSANCommand == null },
+      EntityType.AAP_PLAN.takeIf { createPlanCommand == null },
+      EntityType.AAP_SAN.takeIf { includeSan && createSanCommand == null },
     ).forEach { entityType ->
       val existingAssociation = oasysAssociationsService
         .findAssociationsByPkAndType(requestData.previousPkFor(entityType), entityType)
@@ -119,6 +130,7 @@ class OasysCoordinatorService(
             .also {
               sentencePlanService
                 .reset(requestData, existingAssociation.entityUuid)
+                .then {}
                 .run(commands::add)
             }
         else -> OasysEvent.CLONED
@@ -129,9 +141,7 @@ class OasysCoordinatorService(
         flags = requestData.assessmentType.toFlags(),
         user = requestData.userDetails.toAAPUser(),
         timeline = Timeline(type = "FLAGS_UPDATED"),
-      ).run(commands::add)
-
-      onAfter.add {
+      ).then {
         OasysAssociationEntity(
           oasysAssessmentPk = requestData.oasysAssessmentPk,
           entityType = entityType,
@@ -142,28 +152,10 @@ class OasysCoordinatorService(
             .version,
           regionPrisonCode = requestData.regionPrisonCode,
         ).run(oasysAssociationsService::save)
-      }
+      }.run(commands::add)
     }
 
-    val commandsResponse = aapApi.dispatchCommands(commands)
-
-    // Process associations/versions for new AAP assessment(s). Create results come back in dispatch order.
-    listOfNotNull(createSPCommand, createSANCommand).forEachIndexed { index, command ->
-      val result = commandsResponse.extractNthInstance<CreateAssessmentCommandResult>(index)
-      val entityType = EntityType.fromAAPAssessmentType(command.assessmentType)
-
-      OasysAssociationEntity(
-        oasysAssessmentPk = requestData.oasysAssessmentPk,
-        entityType = entityType,
-        entityUuid = result.assessmentUuid,
-        regionPrisonCode = requestData.regionPrisonCode,
-      ).also(oasysAssociationsService::save)
-
-      oasysVersionService.createVersionFor(OasysEvent.CREATED, result.assessmentUuid)
-        .also { response.populate(it, entityType) }
-    }
-
-    onAfter.forEach { closure -> closure.invoke() }
+    aapApi.dispatch(commands)
 
     oasysEventPublisher.publish(oasysEventFactory.createVersionEvent(requestData, response))
 
@@ -184,23 +176,22 @@ class OasysCoordinatorService(
   private fun fetchLatest(associations: List<OasysAssociationEntity>): OasysGetResponse {
     val response = OasysGetResponse()
 
-    val queries: List<Pair<Query, (QueryResult) -> Unit>> = EntityType.entries
+    EntityType.entries
       .mapNotNull { entityType -> associations.firstOrNull { it.entityType == entityType } }
       .map { association ->
         AssessmentVersionQuery(
           user = coordinatorUser,
           assessmentIdentifier = AssessmentIdentifier(association.entityUuid),
           timestamp = clock.now(),
-        ) to { result: QueryResult ->
+        ).then { result ->
           when (association.entityType) {
-            EntityType.AAP_PLAN -> sentencePlanService.fetch(result as AssessmentVersionQueryResult, response)
-            EntityType.AAP_SAN -> strengthsAndNeedsService.fetch(result as AssessmentVersionQueryResult, response)
+            EntityType.AAP_PLAN -> response.withPlan(result)
+            EntityType.AAP_SAN -> response.withSan(result)
             null -> throw MissingEntityTypeException(association)
           }
         }
       }
-
-    aapApi.dispatchQueries(queries)
+      .run(aapApi::query)
 
     return response
   }
@@ -315,7 +306,7 @@ class OasysCoordinatorService(
 
     val associations = oasysAssociationsService.findAssociationsByPk(oasysAssessmentPk)
 
-    val queries = mutableListOf<Pair<Query, (QueryResult) -> Unit>>()
+    val queries = mutableListOf<QueryPromise<*>>()
 
     val oasysVersionsByType = mutableMapOf<EntityType, List<VersionDetails>>()
     val aapVersionsByType = mutableMapOf<EntityType, List<VersionDetails>>()
@@ -339,8 +330,8 @@ class OasysCoordinatorService(
         DailyVersionsQuery(
           user = coordinatorUser,
           assessmentIdentifier = AssessmentIdentifier(association.entityUuid),
-        ) to { result: QueryResult ->
-          aapVersionsByType[entityType] = (result as DailyVersionsQueryResult).versions.map {
+        ).then { result ->
+          aapVersionsByType[entityType] = result.versions.map {
             VersionDetails(
               uuid = it.lastTimelineItemUuid,
               version = it.updatedAt.toInstant(ZoneOffset.UTC).toEpochMilli(),
@@ -361,8 +352,8 @@ class OasysCoordinatorService(
             assessmentIdentifier = AssessmentIdentifier(association.entityUuid),
             pageSize = 99999,
             includeCustomTypes = setOf("PLAN_AGREEMENT_STATUS_CHANGED"),
-          ) to { result: QueryResult ->
-            aapVersionsByType[entityType] = (result as TimelineQueryResult).timeline
+          ).then { result ->
+            aapVersionsByType[entityType] = result.timeline
               .filter { it.customData?.get("status") == "AGREED" }
               .map { timelineItem ->
                 VersionDetails(
@@ -380,7 +371,7 @@ class OasysCoordinatorService(
       }
     }
 
-    aapApi.dispatchQueries(queries)
+    aapApi.query(queries)
 
     oasysVersionsByType.forEach { (entityType, oasysVersions) ->
       (oasysVersions + aapVersionsByType[entityType].orEmpty())
@@ -502,7 +493,7 @@ class OasysCoordinatorService(
     }
 
     val response = OasysVersionedEntityResponse()
-    val commands = mutableListOf<Command>()
+    val commands = mutableListOf<Command<*>>()
     val onSuccess = mutableListOf<() -> Unit>()
 
     associations.forEach { association ->
@@ -534,7 +525,7 @@ class OasysCoordinatorService(
       }
     }
 
-    commands.ifEmpty { null }?.run(aapApi::dispatchCommands)
+    commands.ifEmpty { null }?.run(aapApi::dispatch)
     onSuccess.forEach { it() }
 
     return response
@@ -552,7 +543,7 @@ class OasysCoordinatorService(
     }
 
     val response = OasysVersionedEntityResponse()
-    val commands = mutableListOf<Command>()
+    val commands = mutableListOf<Command<*>>()
     val onSuccess = mutableListOf<() -> Unit>()
 
     associations.forEach { association ->
@@ -586,7 +577,7 @@ class OasysCoordinatorService(
       }
     }
 
-    commands.ifEmpty { null }?.run(aapApi::dispatchCommands)
+    commands.ifEmpty { null }?.run(aapApi::dispatch)
     onSuccess.forEach { it() }
 
     return response
@@ -615,7 +606,7 @@ class OasysCoordinatorService(
       throw ConflictException("Existing association(s) for ${conflictPKs.joinToString()}")
     }
 
-    val commands = mutableMapOf<UUID, Command>()
+    val commands = mutableMapOf<UUID, Command<*>>()
 
     resultsToMerge.map { (newOasysAssessmentPk, existingAssociations) ->
       existingAssociations.map { association ->
@@ -631,7 +622,7 @@ class OasysCoordinatorService(
       }
     }
 
-    aapApi.dispatchCommands(commands.values.toList())
+    aapApi.dispatch(commands.values.toList())
 
     log.info(StringUtils.normalizeSpace("Associations transferred by user ID ${request.userDetails.id}: ${request.merge.joinToString { "From ${it.oldOasysAssessmentPK} to ${it.newOasysAssessmentPK}" }}"))
 

@@ -10,8 +10,11 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.ConflictExcepti
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.CoordinatorException
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.Command
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.CommandsRequest
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.promise.CommandPromise
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.promise.QueryPromise
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.QueriesRequest
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.Query
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.command.CommandResult
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.command.CommandsResponse
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.QueriesResponse
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.QueryResult
@@ -22,7 +25,7 @@ class AAPApi(
   @param:Qualifier("aapApiWebClient")
   private val aapApiWebClient: WebClient,
 ) {
-  fun dispatchCommands(commands: List<Command>): CommandsResponse = aapApiWebClient
+  fun dispatch(commands: List<Command<*>>): CommandsResponse = aapApiWebClient
     .post()
     .uri("/command")
     .bodyValue(CommandsRequest(commands))
@@ -32,7 +35,13 @@ class AAPApi(
     .block()
     ?: throw CoordinatorException("Empty response from Assessment Platform API")
 
-  fun dispatchQueries(queries: List<Query>): QueriesResponse = aapApiWebClient
+  fun <R : CommandResult> dispatch(command: Command<R>): R = dispatch(listOf(command)).commands.single().result as R
+
+  fun dispatch(commandPromises: List<CommandPromise<*>>) {
+    dispatch(commandPromises.map { it.command }).commands.zip(commandPromises).forEach { (response, promise) -> promise.resolve(response.result) }
+  }
+
+  fun query(queries: List<Query<*>>): QueriesResponse = aapApiWebClient
     .post()
     .uri("/query")
     .bodyValue(QueriesRequest(queries))
@@ -42,11 +51,10 @@ class AAPApi(
     .block()
     ?: throw CoordinatorException("Empty response from Assessment Platform API")
 
-  fun dispatchQueries(queries: List<Pair<Query, (QueryResult) -> Unit>>) {
-    val response = dispatchQueries(queries.map { (query, _) -> query })
-    queries.forEachIndexed { index, (_, closure) ->
-      closure(response.queries[index].result)
-    }
+  fun <R : QueryResult> query(query: Query<R>): R = query(listOf(query)).queries.single().result as R
+
+  fun query(queryPromises: List<QueryPromise<*>>) {
+    query(queryPromises.map { it.query }).queries.zip(queryPromises).forEach { (response, promise) -> promise.resolve(response.result) }
   }
 
   private fun toCoordinatorException(response: ClientResponse): Mono<Throwable> = response

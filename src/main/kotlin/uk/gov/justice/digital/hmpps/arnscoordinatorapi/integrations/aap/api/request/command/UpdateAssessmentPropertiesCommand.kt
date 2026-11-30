@@ -2,6 +2,7 @@ package uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.req
 
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.AAPUser
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.hook.Hook
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.command.CommandSuccessResult
 import java.util.UUID
 
 data class UpdateAssessmentPropertiesCommand(
@@ -11,4 +12,4 @@ data class UpdateAssessmentPropertiesCommand(
   val removed: List<String> = emptyList(),
   val timeline: Timeline? = null,
   override val hooks: List<Hook>? = null,
-) : Command
+) : Command<CommandSuccessResult>

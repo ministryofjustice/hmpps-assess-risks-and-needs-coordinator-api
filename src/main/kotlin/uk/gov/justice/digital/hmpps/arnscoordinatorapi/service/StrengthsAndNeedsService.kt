@@ -1,7 +1,7 @@
 package uk.gov.justice.digital.hmpps.arnscoordinatorapi.service
 
 import org.springframework.stereotype.Service
-import tools.jackson.databind.ObjectMapper
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import tools.jackson.module.kotlin.readValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.OasysCreateRequest
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.OasysGetResponse
@@ -13,10 +13,10 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.resp
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.AAPAssessmentType
 import java.time.ZoneOffset
 
+private val objectMapper = jacksonObjectMapper()
+
 @Service
-class StrengthsAndNeedsService(
-  private val objectMapper: ObjectMapper,
-) {
+class StrengthsAndNeedsService {
   fun create(request: OasysCreateRequest): CreateAssessmentCommand {
     val formVersion = "v1.0"
     return CreateAssessmentCommand(
@@ -37,21 +37,21 @@ class StrengthsAndNeedsService(
       ),
     )
   }
+}
 
-  fun fetch(data: AssessmentVersionQueryResult, response: OasysGetResponse) {
-    response.sanAssessmentId = data.assessmentUuid
-    response.sanAssessmentVersion = data.updatedAt.toInstant(ZoneOffset.UTC).toEpochMilli()
-    response.sanAssessmentData = objectMapper.readValue<Map<String, *>>(
-      OasysGetResponse.unescapeHtmlEntities(
-        objectMapper.writeValueAsString(
-          data.properties.filterKeys { it.endsWith("_section_complete") } + data.answers,
-        ),
+fun OasysGetResponse.withSan(data: AssessmentVersionQueryResult) {
+  this.sanAssessmentId = data.assessmentUuid
+  this.sanAssessmentVersion = data.updatedAt.toInstant(ZoneOffset.UTC).toEpochMilli()
+  this.sanAssessmentData = objectMapper.readValue<Map<String, *>>(
+    OasysGetResponse.unescapeHtmlEntities(
+      objectMapper.writeValueAsString(
+        data.properties.filterKeys { it.endsWith("_section_complete") } + data.answers,
       ),
-    )
-    response.sanOasysEquivalent = (data.properties["oasys_equivalent"] as? SingleValue)
-      ?.value
-      ?.let { objectMapper.readValue<Map<String, *>>(OasysGetResponse.unescapeHtmlEntities(it)) }
-      ?: emptyMap<String, Any>()
-    response.lastUpdatedTimestampSAN = data.updatedAt
-  }
+    ),
+  )
+  this.sanOasysEquivalent = (data.properties["oasys_equivalent"] as? SingleValue)
+    ?.value
+    ?.let { objectMapper.readValue<Map<String, *>>(OasysGetResponse.unescapeHtmlEntities(it)) }
+    ?: emptyMap<String, Any>()
+  this.lastUpdatedTimestampSAN = data.updatedAt
 }

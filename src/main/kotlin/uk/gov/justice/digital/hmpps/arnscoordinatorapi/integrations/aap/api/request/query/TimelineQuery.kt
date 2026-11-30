@@ -2,6 +2,7 @@ package uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.req
 
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.AAPUser
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.AssessmentIdentifier
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.TimelineQueryResult
 import java.time.LocalDateTime
 
 data class TimelineQuery(
@@ -17,4 +18,4 @@ data class TimelineQuery(
   val excludeEventTypes: Set<String>? = null,
   val includeCustomTypes: Set<String>? = null,
   val excludeCustomTypes: Set<String>? = null,
-) : Query
+) : Query<TimelineQueryResult>
