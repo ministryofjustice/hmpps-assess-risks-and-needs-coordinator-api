@@ -14,13 +14,13 @@ import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.atLeast
 import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
-import tools.jackson.module.kotlin.jacksonObjectMapper
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.config.Clock
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.AssessmentType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.CounterSignOutcome
@@ -56,11 +56,14 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.requ
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UndeleteAssessmentCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateAssessmentPropertiesCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateFlagsCommand
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.promise.CommandPromise
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.promise.QueryPromise
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.AssessmentVersionQuery
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.DailyVersionsQuery
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.Query
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.TimelineQuery
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.command.CommandResponse
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.command.CommandResult
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.command.CommandSuccessResult
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.command.CommandsResponse
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.command.CreateAssessmentCommandResult
@@ -96,10 +99,10 @@ class OasysCoordinatorServiceTest {
 
   private val service = OasysCoordinatorService(
     sentencePlanService = SentencePlanService(),
-    strengthsAndNeedsService = StrengthsAndNeedsService(jacksonObjectMapper()),
+    strengthsAndNeedsService = StrengthsAndNeedsService(),
     oasysAssociationsService = oasysAssociationsService,
     oasysVersionService = oasysVersionService,
-    oasysEventPublisher = OasysEventPublisher { publishedEvents.add(it) },
+    oasysEventPublisher = { publishedEvents.add(it) },
     oasysEventFactory = OasysEventFactory(clock),
     aapApi = aapApi,
     clock = clock,
@@ -116,7 +119,10 @@ class OasysCoordinatorServiceTest {
   // Fake AAP: create commands are answered with the UUID registered for their assessment type, and queries with
   // whatever the test registered for them. Each answer lines up with the request it came from, as AAP does.
   private val createdUuids = mutableMapOf<String, UUID>()
-  private val queryResults = mutableListOf<(Query) -> QueryResult?>()
+  private val queryResults = mutableListOf<(Query<*>) -> QueryResult?>()
+
+  // Every batch of commands sent to AAP, whether dispatched as plain commands or as promises
+  private val dispatchedBatches = mutableListOf<List<Command<*>>>()
 
   private var nextVersion = 1_000_000L
   private val createdVersions = mutableListOf<OasysVersionEntity>()
@@ -126,23 +132,24 @@ class OasysCoordinatorServiceTest {
     createdUuids[AAPAssessmentType.SENTENCE_PLAN.name] = planUuid
     createdUuids[AAPAssessmentType.STRENGTHS_AND_NEEDS.name] = sanUuid
 
-    whenever(aapApi.dispatchCommands(any())).doAnswer { invocation ->
-      CommandsResponse(
-        invocation.getArgument<List<Command>>(0).map { command ->
-          CommandResponse(
-            request = command,
-            result = when (command) {
-              is CreateAssessmentCommand -> CreateAssessmentCommandResult(assessmentUuid = createdUuids.getValue(command.assessmentType))
-              else -> CommandSuccessResult()
-            },
-          )
-        },
-      )
+    // Mockito can't tell the dispatch(List<Command>) and dispatch(List<CommandPromise>) overloads apart (they only differ
+    // by return type), so one answer serves both, based on what the batch holds.
+    whenever(aapApi.dispatch(any<List<Command<*>>>())).doAnswer { invocation ->
+      val batch = invocation.getArgument<List<Any>>(0)
+      val promises = batch.filterIsInstance<CommandPromise<*>>()
+      if (promises.isNotEmpty()) {
+        dispatchedBatches.add(promises.map { it.command })
+        promises.forEach { it.resolve(resultFor(it.command)) }
+        null
+      } else {
+        val commands = batch.filterIsInstance<Command<*>>().also(dispatchedBatches::add)
+        CommandsResponse(commands.map { CommandResponse(request = it, result = resultFor(it)) })
+      }
     }
 
-    whenever(aapApi.dispatchQueries(any<List<Pair<Query, (QueryResult) -> Unit>>>())).doAnswer { invocation ->
-      invocation.getArgument<List<Pair<Query, (QueryResult) -> Unit>>>(0).forEach { (query, callback) ->
-        callback(queryResults.firstNotNullOfOrNull { it(query) } ?: error("No AAP query result registered for $query"))
+    whenever(aapApi.query(any<List<QueryPromise<*>>>())).doAnswer { invocation ->
+      invocation.getArgument<List<QueryPromise<*>>>(0).forEach { promise ->
+        promise.resolve(queryResults.firstNotNullOfOrNull { it(promise.query) } ?: error("No AAP query result registered for ${promise.query}"))
       }
     }
 
@@ -186,14 +193,22 @@ class OasysCoordinatorServiceTest {
     whenever(oasysAssociationsService.findAssociationsByPk(oasysAssessmentPk)).thenReturn(associations.toList())
   }
 
-  private fun dispatchedCommands(): List<Command> = argumentCaptor<List<Command>>()
-    .apply { verify(aapApi).dispatchCommands(capture()) }
-    .firstValue
+  private fun resultFor(command: Command<*>): CommandResult = when (command) {
+    is CreateAssessmentCommand -> CreateAssessmentCommandResult(assessmentUuid = createdUuids.getValue(command.assessmentType))
+    else -> CommandSuccessResult()
+  }
 
-  private fun dispatchedQueries(): List<Query> = argumentCaptor<List<Pair<Query, (QueryResult) -> Unit>>>()
-    .apply { verify(aapApi).dispatchQueries(capture()) }
+  private fun dispatchedCommands(): List<Command<*>> = dispatchedBatches.single()
+
+  private fun givenAapIsDown() {
+    // Also covers dispatch(List<CommandPromise>), as Mockito treats the two overloads as one method
+    doThrow(CoordinatorException("AAP is down")).whenever(aapApi).dispatch(any<List<Command<*>>>())
+  }
+
+  private fun dispatchedQueries(): List<Query<*>> = argumentCaptor<List<QueryPromise<*>>>()
+    .apply { verify(aapApi).query(capture()) }
     .firstValue
-    .map { it.first }
+    .map { it.query }
 
   private fun versionPayloads() = publishedEvents.map { it.message as VersionPayload }
 
@@ -231,7 +246,7 @@ class OasysCoordinatorServiceTest {
       val exception = assertThrows<ConflictException> { service.create(request()) }
 
       assertThat(exception.message).isEqualTo("Cannot create due to conflicting associations: AAP_SAN")
-      verify(aapApi, never()).dispatchCommands(any())
+      assertThat(dispatchedBatches).isEmpty()
       assertThat(publishedEvents).isEmpty()
     }
 
@@ -389,7 +404,7 @@ class OasysCoordinatorServiceTest {
       }
 
       assertThat(exception.message).isEqualTo("No $entityType association found for PK 999")
-      verify(aapApi, never()).dispatchCommands(any())
+      assertThat(dispatchedBatches).isEmpty()
       verify(oasysAssociationsService, never()).save(any())
       assertThat(publishedEvents).isEmpty()
     }
@@ -432,7 +447,7 @@ class OasysCoordinatorServiceTest {
     @Test
     fun `does not store associations or publish an event when AAP fails`() {
       givenPreviousAssociation(EntityType.AAP_PLAN, "999", UUID.randomUUID())
-      whenever(aapApi.dispatchCommands(any())).thenThrow(CoordinatorException("AAP is down"))
+      givenAapIsDown()
 
       assertThrows<CoordinatorException> { service.create(request(previousOasysSpPk = "999")) }
 
@@ -476,7 +491,7 @@ class OasysCoordinatorServiceTest {
       givenAssociations()
 
       assertThrows<NoAssociationsException> { service.get(oasysAssessmentPk) }
-      verify(aapApi, never()).dispatchQueries(any<List<Pair<Query, (QueryResult) -> Unit>>>())
+      verify(aapApi, never()).query(any<List<QueryPromise<*>>>())
     }
 
     @Test
@@ -886,7 +901,7 @@ class OasysCoordinatorServiceTest {
       givenAssociations()
 
       assertThrows<NoAssociationsException> { service.softDelete(request, oasysAssessmentPk) }
-      verify(aapApi, never()).dispatchCommands(any())
+      assertThat(dispatchedBatches).isEmpty()
     }
 
     @Test
@@ -924,7 +939,7 @@ class OasysCoordinatorServiceTest {
       service.softDelete(request, oasysAssessmentPk)
 
       verify(oasysVersionService).softDeleteVersions(planUuid, 100, 200)
-      verify(aapApi, never()).dispatchCommands(any())
+      assertThat(dispatchedBatches).isEmpty()
       assertThat(plan.deleted).isTrue()
       assertThat(publishedEvents.single().message).isEqualTo(DeleteFlagUpdatePayload(deleted = true, versionFrom = 100, versionTo = 200))
     }
@@ -933,7 +948,7 @@ class OasysCoordinatorServiceTest {
     fun `does not publish an event when AAP fails`() {
       givenAssociations(association(EntityType.AAP_PLAN))
       whenever(oasysAssociationsService.findAllIncludingDeleted(any())).thenReturn(emptyList())
-      whenever(aapApi.dispatchCommands(any())).thenThrow(CoordinatorException("AAP is down"))
+      givenAapIsDown()
 
       assertThrows<CoordinatorException> { service.softDelete(request, oasysAssessmentPk) }
 
@@ -983,7 +998,7 @@ class OasysCoordinatorServiceTest {
       val exception = assertThrows<ConflictException> { service.undelete(request, oasysAssessmentPk) }
 
       assertThat(exception.message).isEqualTo("No deleted versions found to undelete for entity $planUuid")
-      verify(aapApi, never()).dispatchCommands(any())
+      assertThat(dispatchedBatches).isEmpty()
       verify(oasysVersionService, never()).undeleteVersions(any(), any(), anyOrNull())
       assertThat(plan.deleted).isTrue()
     }
@@ -1000,7 +1015,7 @@ class OasysCoordinatorServiceTest {
 
       verify(oasysVersionService).undeleteVersions(planUuid, 100, 200)
       verify(oasysVersionService, never()).findDeletedVersions(any(), any(), anyOrNull())
-      verify(aapApi, never()).dispatchCommands(any())
+      assertThat(dispatchedBatches).isEmpty()
       assertThat(plan.deleted).isFalse()
     }
   }
@@ -1049,7 +1064,7 @@ class OasysCoordinatorServiceTest {
       val exception = assertThrows<NoAssociationsException> { service.merge(request("1" to "2", "3" to "4")) }
 
       assertThat(exception.message).isEqualTo("The following association(s) could not be located: 1, 3 and the operation has not been actioned.")
-      verify(aapApi, never()).dispatchCommands(any())
+      assertThat(dispatchedBatches).isEmpty()
     }
 
     @Test
@@ -1061,7 +1076,7 @@ class OasysCoordinatorServiceTest {
 
       assertThat(exception.message).isEqualTo("Existing association(s) for 2, 4")
       verify(oasysAssociationsService, never()).save(any())
-      verify(aapApi, never()).dispatchCommands(any())
+      assertThat(dispatchedBatches).isEmpty()
     }
   }
 

@@ -8,7 +8,6 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.core.JacksonException
-import tools.jackson.module.kotlin.jacksonObjectMapper
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.AssessmentType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.OasysCreateRequest
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.dto.OasysUserDetails
@@ -28,7 +27,7 @@ import java.util.UUID
 import java.util.stream.Stream
 
 class StrengthsAndNeedsServiceTest {
-  private val service = StrengthsAndNeedsService(jacksonObjectMapper())
+  private val service = StrengthsAndNeedsService()
 
   @Nested
   inner class Create {
@@ -82,7 +81,7 @@ class StrengthsAndNeedsServiceTest {
       identifiers = emptyMap(),
     )
 
-    private fun fetch(result: AssessmentVersionQueryResult) = OasysGetResponse().also { service.fetch(result, it) }
+    private fun fetch(result: AssessmentVersionQueryResult) = OasysGetResponse().also { it.withSan(result) }
 
     @Test
     fun `maps the assessment into the response`() {

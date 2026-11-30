@@ -98,7 +98,7 @@ class SentencePlanServiceTest {
       identifiers = emptyMap(),
     )
 
-    private fun fetch(result: AssessmentVersionQueryResult) = OasysGetResponse().also { service.fetch(result, it) }
+    private fun fetch(result: AssessmentVersionQueryResult) = OasysGetResponse().also { it.withPlan(result) }
 
     @Test
     fun `maps the plan into the response`() {

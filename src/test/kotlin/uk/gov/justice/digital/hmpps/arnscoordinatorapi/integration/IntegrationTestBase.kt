@@ -10,15 +10,15 @@ import org.springframework.http.HttpHeaders
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.reactive.server.WebTestClient
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.config.TestBeanConfig
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integration.wiremock.AAPApiMock
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integration.wiremock.AAPApiMockExtension
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integration.wiremock.AAPApiMockExtension.Companion.aapApiMock
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integration.wiremock.HmppsAuthApiExtension
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integration.wiremock.HmppsAuthApiExtension.Companion.hmppsAuth
 import uk.gov.justice.hmpps.test.kotlin.auth.JwtAuthorisationHelper
-import java.util.UUID
 
-@ExtendWith(HmppsAuthApiExtension::class, AAPApiMockExtension::class)
+/**
+ * Integration tests run against the real Assessment Platform API and hmpps-auth from the docker compose stack
+ * (see `make dev-up`). Data in AAP is created through [aap].
+ */
+@ExtendWith(HmppsAuthApiExtension::class)
 @SpringBootTest(webEnvironment = RANDOM_PORT)
 @ActiveProfiles("test")
 @AutoConfigureWebTestClient
@@ -34,7 +34,8 @@ abstract class IntegrationTestBase {
   @Autowired
   lateinit var randomOasysPk: RandomOasysPk
 
-  protected val aap: AAPApiMock get() = aapApiMock
+  @Autowired
+  protected lateinit var aap: AAPTestClient
 
   fun getRandomOasysPk() = randomOasysPk.get()
 
@@ -44,52 +45,7 @@ abstract class IntegrationTestBase {
     scopes: List<String> = listOf("read"),
   ): (HttpHeaders) -> Unit = jwtAuthHelper.setAuthorisationHeader(username = username, scope = scopes, roles = roles)
 
-  protected fun stubGrantToken() {
-    hmppsAuth.stubGrantToken()
-  }
-
   protected fun stubPingWithResponse(status: Int) {
     hmppsAuth.stubHealthPing(status)
-    aapApiMock.stubHealthPing(status)
-  }
-
-  protected fun stubAAPCreateAssessment(status: Int = 201, assessmentType: String, uuid: UUID) {
-    aapApiMock.stubCreateAssessment(status, assessmentType, uuid)
-  }
-
-  protected fun stubAAPQueryAssessment(status: Int = 200, assessmentType: String, uuid: UUID) {
-    aapApiMock.stubQueryAssessment(status, assessmentType, uuid)
-  }
-
-  protected fun stubAAPUpdateFlags(status: Int = 200) {
-    aapApiMock.stubUpdateFlags(status)
-  }
-
-  protected fun verifyAAPUpdateFlags(assessmentUuid: UUID, flags: List<String>) {
-    aapApiMock.verifyUpdateFlags(assessmentUuid, flags)
-  }
-
-  protected fun stubAAPQueryPlanVersions(status: Int = 200, uuid: UUID) {
-    aapApiMock.stubQueryPlanVersions(status, uuid)
-  }
-
-  protected fun stubAAPQuerySanVersions(status: Int = 200, uuid: UUID) {
-    aapApiMock.stubQuerySanVersions(status, uuid)
-  }
-
-  protected fun stubAAPMarkMerged(status: Int = 200) {
-    aapApiMock.stubMarkMerged(status)
-  }
-
-  protected fun stubAAPSoftDeleteAssessment(status: Int = 200) {
-    aapApiMock.stubSoftDeleteAssessment(status)
-  }
-
-  protected fun stubAAPUndeleteAssessment(status: Int = 200) {
-    aapApiMock.stubUndeleteAssessment(status)
-  }
-
-  protected fun verifyAAPUndeleteAssessmentNotCalled() {
-    aapApiMock.verifyUndeleteAssessmentNotCalled()
   }
 }

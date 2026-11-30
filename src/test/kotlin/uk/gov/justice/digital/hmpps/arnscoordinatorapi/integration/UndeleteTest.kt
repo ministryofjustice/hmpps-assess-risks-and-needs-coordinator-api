@@ -1,7 +1,6 @@
 package uk.gov.justice.digital.hmpps.arnscoordinatorapi.integration
 
 import org.assertj.core.api.Assertions.assertThat
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.http.HttpHeaders
@@ -28,17 +27,11 @@ class UndeleteTest : IntegrationTestBase() {
   @Autowired
   lateinit var oasysVersionRepository: OasysVersionRepository
 
-  @BeforeEach
-  fun setUp() {
-    stubGrantToken()
-    stubAAPUndeleteAssessment()
-  }
-
   @Test
   fun `it successfully undeletes an existing SP and SAN for an oasys PK`() {
     val oasysAssessmentPk = getRandomOasysPk()
-    val planUuid = UUID.randomUUID()
-    val sanUuid = UUID.randomUUID()
+    val planUuid = aap.createPlan().also(aap::softDelete)
+    val sanUuid = aap.createSan().also(aap::softDelete)
 
     oasysAssociationRepository.saveAll(
       listOf(
@@ -97,13 +90,15 @@ class UndeleteTest : IntegrationTestBase() {
     assertThat(response?.sentencePlanVersion).isEqualTo(0)
     assertThat(versionsAfter).isEqualTo(2)
     assertThat(planVersion?.deleted).isFalse()
+    assertThat(aap.dailyVersions(planUuid)).describedAs("AAP plan versions").isNotEmpty()
+    assertThat(aap.dailyVersions(sanUuid)).describedAs("AAP SAN versions").isNotEmpty()
   }
 
   @Test
   fun `it only restores local versions when undeleting an older assessment sharing an AAP plan`() {
     val previousAssessmentPk = getRandomOasysPk()
     val currentAssessmentPk = getRandomOasysPk()
-    val planUuid = UUID.randomUUID()
+    val planUuid = aap.createPlan().also(aap::softDelete)
     val previousBaseVersion = 10L
     val currentBaseVersion = 20L
 
@@ -159,89 +154,13 @@ class UndeleteTest : IntegrationTestBase() {
     assertThat(response?.sentencePlanId).isEqualTo(planUuid)
     assertThat(response?.sentencePlanVersion).isEqualTo(previousBaseVersion)
     assertThat(oasysVersionRepository.findByEntityUuidAndVersion(planUuid, previousBaseVersion)?.deleted).isFalse()
-    verifyAAPUndeleteAssessmentNotCalled()
+    assertThat(aap.dailyVersions(planUuid)).describedAs("AAP plan versions").isEmpty()
   }
-
-  @Test
-  fun `it returns a 409 and leaves local data deleted when AAP refuses an unsafe undelete`() {
-    stubAAPUndeleteAssessment(409)
-
-    val oasysAssessmentPk = getRandomOasysPk()
-    val planUuid = UUID.randomUUID()
-    oasysAssociationRepository.save(
-      OasysAssociationEntity(
-        oasysAssessmentPk = oasysAssessmentPk,
-        entityType = EntityType.AAP_PLAN,
-        entityUuid = planUuid,
-        deleted = true,
-      ),
-    )
-    oasysVersionRepository.save(
-      OasysVersionEntity(
-        createdBy = OasysEvent.CREATED,
-        entityUuid = planUuid,
-        version = 0,
-        deleted = true,
-      ),
-    )
-
-    val response = webTestClient.post().uri("/oasys/$oasysAssessmentPk/undelete")
-      .header(HttpHeaders.CONTENT_TYPE, "application/json")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .bodyValue(
-        OasysGenericRequest(
-          userDetails = OasysUserDetails(id = "1", name = "Test Name"),
-        ),
-      )
-      .accept(MediaType.APPLICATION_JSON)
-      .exchange()
-      .expectStatus().isEqualTo(409)
-      .expectBody(ErrorResponse::class.java)
-      .returnResult().responseBody
-
-    assertThat(response?.userMessage).startsWith("Call to Assessment Platform API failed with status 409")
-    assertThat(oasysAssociationRepository.findAllByEntityUuidIncludingDeleted(planUuid).single().deleted).isTrue()
-    assertThat(oasysVersionRepository.findAllDeletedByEntityUuidAndVersionBetween(planUuid, 0, 1)).hasSize(1)
-  }
-
-//  @Test
-//  fun `it returns a 409 when the SAN assessment is already undeleted`() {
-//    stubAssessmentsUndelete(409)
-//
-//    val oasysAssessmentPk = getRandomOasysPk()
-//    oasysAssociationRepository.saveAll(
-//      listOf(
-//        OasysAssociation(
-//          oasysAssessmentPk = oasysAssessmentPk,
-//          entityType = EntityType.ASSESSMENT,
-//          entityUuid = UUID.fromString("5fa85f64-5717-4562-b3fc-2c963f66afa6"),
-//          deleted = true,
-//        ),
-//      ),
-//    )
-//
-//    val response = webTestClient.post().uri("/oasys/$oasysAssessmentPk/undelete")
-//      .header(HttpHeaders.CONTENT_TYPE, "application/json")
-//      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-//      .bodyValue(
-//        UndeleteData(
-//          versionFrom = 0,
-//          userDetails = UserDetails(id = "1", name = "Test Name"),
-//        ),
-//      )
-//      .accept(MediaType.APPLICATION_JSON)
-//      .exchange()
-//      .expectStatus().isEqualTo(409)
-//      .expectBody(ErrorResponse::class.java)
-//      .returnResult().responseBody
-//
-//    assertThat(response?.userMessage).startsWith("Failed to undelete ASSESSMENT versions from 0 to null due to a conflict")
-//  }
 
   @Test
   fun `it returns a 409 without calling AAP when the sentence plan has no deleted versions to undelete`() {
     val oasysAssessmentPk = getRandomOasysPk()
-    val planUuid = UUID.randomUUID()
+    val planUuid = aap.createPlan().also(aap::softDelete)
 
     oasysAssociationRepository.saveAll(
       listOf(
@@ -267,7 +186,7 @@ class UndeleteTest : IntegrationTestBase() {
       .returnResult().responseBody
 
     assertThat(response?.userMessage).isEqualTo("No deleted versions found to undelete for entity $planUuid")
-    verifyAAPUndeleteAssessmentNotCalled()
+    assertThat(aap.dailyVersions(planUuid)).describedAs("AAP plan versions").isEmpty()
   }
 
   @Test

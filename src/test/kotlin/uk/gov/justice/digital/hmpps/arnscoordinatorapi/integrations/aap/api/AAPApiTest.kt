@@ -25,14 +25,13 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.requ
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.AssessmentIdentifier
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.CreateAssessmentCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateFlagsCommand
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.promise.then
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.AssessmentVersionQuery
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.DailyVersionsQuery
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.Query
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.command.CommandSuccessResult
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.command.CreateAssessmentCommandResult
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.AssessmentVersionQueryResult
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.DailyVersionsQueryResult
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.QueryResult
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.SingleValue
 import java.time.LocalDateTime
 import java.util.UUID
@@ -64,7 +63,7 @@ class AAPApiTest {
   @Nested
   inner class DispatchCommands {
     @Test
-    fun `posts the commands with their type names and returns the results in order`() {
+    fun `posts the commands with their type names and resolves each promise with the result of its own command`() {
       stub(
         "/command",
         200,
@@ -84,10 +83,13 @@ class AAPApiTest {
         """.trimIndent(),
       )
 
-      val response = aapApi.dispatchCommands(
+      var created: CreateAssessmentCommandResult? = null
+      var flagsUpdated: CommandSuccessResult? = null
+
+      aapApi.dispatch(
         listOf(
-          CreateAssessmentCommand(assessmentType = "SENTENCE_PLAN", formVersion = "v1.0", user = user),
-          UpdateFlagsCommand(assessmentUuid = assessmentUuid, user = user, flags = emptyList()),
+          CreateAssessmentCommand(assessmentType = "SENTENCE_PLAN", formVersion = "v1.0", user = user).then { created = it },
+          UpdateFlagsCommand(assessmentUuid = assessmentUuid, user = user, flags = emptyList()).then { flagsUpdated = it },
         ),
       )
 
@@ -107,11 +109,21 @@ class AAPApiTest {
           ),
         ),
       )
-      assertThat(response.commands.map { it.result }).containsExactly(
-        CreateAssessmentCommandResult(assessmentUuid = assessmentUuid, message = "Created"),
-        CommandSuccessResult(message = "Done"),
+      assertThat(created).isEqualTo(CreateAssessmentCommandResult(assessmentUuid = assessmentUuid, message = "Created"))
+      assertThat(flagsUpdated).isEqualTo(CommandSuccessResult(message = "Done"))
+    }
+
+    @Test
+    fun `returns the result of a single command typed by the command`() {
+      stub(
+        "/command",
+        200,
+        """{ "commands": [ { "request": { "type": "CreateAssessmentCommand", "assessmentType": "SENTENCE_PLAN", "formVersion": "v1.0", "user": { "id": "user-id", "name": "User Name" } }, "result": { "type": "CreateAssessmentCommandResult", "assessmentUuid": "$assessmentUuid", "message": "Created", "success": true } } ] }""",
       )
-      assertThat(response.extractNthInstance<CreateAssessmentCommandResult>(0).assessmentUuid).isEqualTo(assessmentUuid)
+
+      val result: CreateAssessmentCommandResult = aapApi.dispatch(CreateAssessmentCommand(assessmentType = "SENTENCE_PLAN", formVersion = "v1.0", user = user))
+
+      assertThat(result.assessmentUuid).isEqualTo(assessmentUuid)
     }
 
     @Test
@@ -119,7 +131,7 @@ class AAPApiTest {
       stub("/command", 409, """{ "status": 409, "userMessage": "Nope", "developerMessage": "Already undeleted" }""")
 
       val exception = assertThrows<ConflictException> {
-        aapApi.dispatchCommands(listOf(UpdateFlagsCommand(assessmentUuid = assessmentUuid, user = user, flags = emptyList())))
+        aapApi.dispatch(listOf(UpdateFlagsCommand(assessmentUuid = assessmentUuid, user = user, flags = emptyList())))
       }
 
       assertThat(exception.statusCode).isEqualTo(HttpStatus.CONFLICT)
@@ -132,7 +144,7 @@ class AAPApiTest {
       stub("/command", status, """{ "status": $status, "userMessage": "Broken", "developerMessage": "Something broke" }""")
 
       val exception = assertThrows<CoordinatorException> {
-        aapApi.dispatchCommands(listOf(UpdateFlagsCommand(assessmentUuid = assessmentUuid, user = user, flags = emptyList())))
+        aapApi.dispatch(listOf(UpdateFlagsCommand(assessmentUuid = assessmentUuid, user = user, flags = emptyList())))
       }
 
       assertThat(exception).isNotInstanceOf(ConflictException::class.java)
@@ -145,7 +157,7 @@ class AAPApiTest {
       server.stubFor(post("/command").willReturn(aResponse().withStatus(500).withBody("<html>Bad gateway</html>")))
 
       val exception = assertThrows<CoordinatorException> {
-        aapApi.dispatchCommands(listOf(UpdateFlagsCommand(assessmentUuid = assessmentUuid, user = user, flags = emptyList())))
+        aapApi.dispatch(listOf(UpdateFlagsCommand(assessmentUuid = assessmentUuid, user = user, flags = emptyList())))
       }
 
       assertThat(exception.message).isEqualTo("Call to Assessment Platform API failed with status 500: ")
@@ -187,16 +199,22 @@ class AAPApiTest {
       }
     """.trimIndent()
 
-    private val queries = listOf<Query>(
-      AssessmentVersionQuery(user = user, assessmentIdentifier = AssessmentIdentifier(assessmentUuid), timestamp = timestamp),
-      DailyVersionsQuery(user = user, assessmentIdentifier = AssessmentIdentifier(assessmentUuid)),
-    )
+    private val assessmentVersionQuery = AssessmentVersionQuery(user = user, assessmentIdentifier = AssessmentIdentifier(assessmentUuid), timestamp = timestamp)
+    private val dailyVersionsQuery = DailyVersionsQuery(user = user, assessmentIdentifier = AssessmentIdentifier(assessmentUuid))
+    private val queries = listOf(assessmentVersionQuery, dailyVersionsQuery)
 
     @Test
-    fun `posts the queries and returns the typed results`() {
+    fun `posts the queries and resolves each promise with the result of its own query`() {
       stub("/query", 200, responseBody)
+      var assessment: AssessmentVersionQueryResult? = null
+      var dailyVersions: DailyVersionsQueryResult? = null
 
-      val response = aapApi.dispatchQueries(queries)
+      aapApi.query(
+        listOf(
+          assessmentVersionQuery.then { assessment = it },
+          dailyVersionsQuery.then { dailyVersions = it },
+        ),
+      )
 
       server.verify(
         postRequestedFor(urlEqualTo("/query")).withRequestBody(
@@ -214,29 +232,29 @@ class AAPApiTest {
           ),
         ),
       )
-      val assessment = response.extractNthInstance<AssessmentVersionQueryResult>(0)
-      assertThat(assessment.assessmentUuid).isEqualTo(assessmentUuid)
-      assertThat(assessment.properties["PLAN_TYPE"]).isEqualTo(SingleValue("INITIAL"))
-      assertThat(response.extractSingle<DailyVersionsQueryResult>().versions).hasSize(1)
+      assertThat(assessment?.assessmentUuid).isEqualTo(assessmentUuid)
+      assertThat(assessment?.properties?.get("PLAN_TYPE")).isEqualTo(SingleValue("INITIAL"))
+      assertThat(dailyVersions?.versions).hasSize(1)
     }
 
     @Test
-    fun `passes each result to the callback of the query it answers`() {
-      stub("/query", 200, responseBody)
-      val received = mutableListOf<Pair<Int, QueryResult>>()
+    fun `returns the result of a single query typed by the query`() {
+      stub(
+        "/query",
+        200,
+        """{ "queries": [ { "request": { "type": "DailyVersionsQuery", "user": { "id": "user-id", "name": "User Name" }, "assessmentIdentifier": { "type": "UUID", "uuid": "$assessmentUuid" } }, "result": { "type": "DailyVersionsQueryResult", "versions": [] } } ] }""",
+      )
 
-      aapApi.dispatchQueries(queries.mapIndexed { index, query -> query to { result: QueryResult -> received.add(index to result) } })
+      val result: DailyVersionsQueryResult = aapApi.query(dailyVersionsQuery)
 
-      assertThat(received.map { it.first }).containsExactly(0, 1)
-      assertThat(received[0].second).isInstanceOf(AssessmentVersionQueryResult::class.java)
-      assertThat(received[1].second).isInstanceOf(DailyVersionsQueryResult::class.java)
+      assertThat(result.versions).isEmpty()
     }
 
     @Test
     fun `throws a coordinator error when AAP fails`() {
       stub("/query", 500, """{ "status": 500, "developerMessage": "Query failed" }""")
 
-      val exception = assertThrows<CoordinatorException> { aapApi.dispatchQueries(queries) }
+      val exception = assertThrows<CoordinatorException> { aapApi.query(queries) }
 
       assertThat(exception.message).isEqualTo("Call to Assessment Platform API failed with status 500: Query failed")
     }

@@ -5,6 +5,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.test.web.reactive.server.WebTestClient
 import org.springframework.test.web.reactive.server.expectBody
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider
@@ -14,6 +15,7 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.Assess
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.OasysCreateRequest
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.dto.OasysUserDetails
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.OasysVersionedEntityResponse
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.SingleValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.plan.PlanType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysAssociationEntity
@@ -45,14 +47,6 @@ class CreateTest : IntegrationTestBase() {
   }
 
   @BeforeEach
-  fun setUp() {
-    stubGrantToken()
-    stubAAPCreateAssessment(201, "SENTENCE_PLAN", UUID.randomUUID())
-    stubAAPCreateAssessment(201, "STRENGTHS_AND_NEEDS", UUID.randomUUID())
-    stubAAPUpdateFlags()
-  }
-
-  @BeforeEach
   fun clearQueue() {
     while (true) {
       val messages = sqsClient.receiveMessage {
@@ -71,127 +65,189 @@ class CreateTest : IntegrationTestBase() {
     }
   }
 
+  private fun request(
+    oasysAssessmentPk: String,
+    assessmentType: AssessmentType = AssessmentType.SAN_SP,
+    previousOasysSanPk: String? = null,
+    previousOasysSpPk: String? = null,
+    newPeriodOfSupervision: String? = null,
+  ) = OasysCreateRequest(
+    oasysAssessmentPk = oasysAssessmentPk,
+    previousOasysSanPk = previousOasysSanPk,
+    previousOasysSpPk = previousOasysSpPk,
+    regionPrisonCode = "MDI",
+    planType = PlanType.INITIAL,
+    assessmentType = assessmentType,
+    userDetails = OasysUserDetails(id = "1", name = "Test Name"),
+    newPeriodOfSupervision = newPeriodOfSupervision,
+  )
+
+  private fun create(request: OasysCreateRequest): WebTestClient.ResponseSpec = webTestClient.post().uri("/oasys/create")
+    .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
+    .bodyValue(request)
+    .exchange()
+
+  private fun WebTestClient.ResponseSpec.created(): OasysVersionedEntityResponse = expectStatus().isCreated
+    .expectBody<OasysVersionedEntityResponse>()
+    .returnResult()
+    .responseBody!!
+
+  private fun associate(oasysAssessmentPk: String, entityType: EntityType, entityUuid: UUID) = oasysAssociationRepository.save(
+    OasysAssociationEntity(oasysAssessmentPk = oasysAssessmentPk, entityType = entityType, entityUuid = entityUuid),
+  )
+
+  private fun associations(oasysAssessmentPk: String) = oasysAssociationRepository.findAllByOasysAssessmentPk(oasysAssessmentPk)
+    .associateBy { it.entityType }
+
+  private fun flags(assessmentUuid: UUID) = aap.assessment(assessmentUuid).flags
+
+  private fun receiveMessages(waitSeconds: Int) = sqsClient.receiveMessage {
+    it.queueUrl(queueUrl)
+      .messageAttributeNames("All")
+      .maxNumberOfMessages(1)
+      .waitTimeSeconds(waitSeconds)
+  }.messages()
+
   @Test
-  fun `it successfully creates a new SP and SAN with no previous oasys PK`() {
-    val planUuid = UUID.randomUUID()
-    val sanUuid = UUID.randomUUID()
-
-    stubAAPCreateAssessment(201, "SENTENCE_PLAN", planUuid)
-    stubAAPCreateAssessment(201, "STRENGTHS_AND_NEEDS", sanUuid)
-
+  fun `it creates a new SP and SAN in AAP when there are no previous oasys PKs`() {
     val oasysAssessmentPk = getRandomOasysPk()
-    val response = webTestClient.post().uri("/oasys/create")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .bodyValue(
-        OasysCreateRequest(
-          oasysAssessmentPk = oasysAssessmentPk,
-          planType = PlanType.INITIAL,
-          assessmentType = AssessmentType.SAN_SP,
-          userDetails = OasysUserDetails(id = "1", name = "Test Name"),
-        ),
-      )
-      .exchange()
-      .expectStatus().isCreated
-      .expectBody<OasysVersionedEntityResponse>()
-      .returnResult()
-      .responseBody
 
-    assertThat(response?.sentencePlanId).isEqualTo(planUuid)
-    assertThat(response?.sanAssessmentId).isEqualTo(sanUuid)
-    assertThat(response?.sentencePlanVersion).isPositive()
-    assertThat(response?.sanAssessmentVersion).isPositive()
-    assertThat(aap.commandsSent("CreateAssessmentCommand").map { it.path("assessmentType").asText() })
-      .containsExactly("SENTENCE_PLAN", "STRENGTHS_AND_NEEDS")
+    val response = create(request(oasysAssessmentPk)).created()
 
-    val associations = oasysAssociationRepository.findAllByOasysAssessmentPk(oasysAssessmentPk)
-    val aapPlanAssociation = associations.firstOrNull { it.entityType == EntityType.AAP_PLAN }
-    val sanAssociation = associations.firstOrNull { it.entityType == EntityType.AAP_SAN }
-    assertThat(aapPlanAssociation?.oasysAssessmentPk).isEqualTo(oasysAssessmentPk)
-    assertThat(sanAssociation?.oasysAssessmentPk).isEqualTo(oasysAssessmentPk)
-    assertThat(aapPlanAssociation?.entityUuid).isEqualTo(planUuid)
-    assertThat(sanAssociation?.entityUuid).isEqualTo(sanUuid)
+    assertThat(response.sentencePlanVersion).isPositive()
+    assertThat(response.sanAssessmentVersion).isPositive()
+
+    val associations = associations(oasysAssessmentPk)
+    assertThat(associations.keys).containsExactlyInAnyOrder(EntityType.AAP_PLAN, EntityType.AAP_SAN)
+    assertThat(associations[EntityType.AAP_PLAN]?.entityUuid).isEqualTo(response.sentencePlanId)
+    assertThat(associations[EntityType.AAP_SAN]?.entityUuid).isEqualTo(response.sanAssessmentId)
+    assertThat(associations.values.map { it.regionPrisonCode }).containsOnly("MDI")
+
+    val plan = aap.assessment(response.sentencePlanId)
+    assertThat(plan.assessmentType).isEqualTo("SENTENCE_PLAN")
+    assertThat(plan.properties["PLAN_TYPE"]).isEqualTo(SingleValue("INITIAL"))
+    assertThat(flags(response.sentencePlanId)).containsExactly("SAN_BETA")
+
+    assertThat(aap.assessment(response.sanAssessmentId).assessmentType).isEqualTo("STRENGTHS_AND_NEEDS")
+    assertThat(flags(response.sanAssessmentId)).containsExactly("SAN_BETA")
   }
 
   @Test
   fun `it publishes an OASYS_VERSION_EVENT to SQS when create succeeds`() {
     val oasysAssessmentPk = getRandomOasysPk()
 
-    webTestClient.post().uri("/oasys/create")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .bodyValue(
-        OasysCreateRequest(
-          oasysAssessmentPk = oasysAssessmentPk,
-          regionPrisonCode = "MDI",
-          planType = PlanType.INITIAL,
-          assessmentType = AssessmentType.SAN_SP,
-          userDetails = OasysUserDetails(id = "1", name = "Test Name"),
-        ),
-      )
-      .exchange()
-      .expectStatus().isCreated
+    val response = create(request(oasysAssessmentPk)).created()
 
-    val messages = sqsClient.receiveMessage {
-      it.queueUrl(queueUrl)
-        .messageAttributeNames("All")
-        .maxNumberOfMessages(1)
-        .waitTimeSeconds(2)
-    }.messages()
-
+    val messages = receiveMessages(waitSeconds = 2)
     assertThat(messages).hasSize(1)
     assertThat(messages.first().messageAttributes()["eventType"]?.stringValue()).isEqualTo("OASYS_VERSION_EVENT")
     assertThat(messages.first().body()).contains(oasysAssessmentPk)
+    assertThat(messages.first().body()).contains(response.sentencePlanId.toString())
     assertThat(messages.first().body()).contains("\"entityType\":\"AAP_PLAN\"")
   }
 
   @Test
-  fun `it returns a 500 status where a call to the downstream AAP service returns 500`() {
-    stubAAPCreateAssessment(500, "SENTENCE_PLAN", UUID.randomUUID())
+  fun `it only creates a sentence plan for an SP assessment`() {
     val oasysAssessmentPk = getRandomOasysPk()
-    webTestClient.post().uri("/oasys/create")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .bodyValue(
-        OasysCreateRequest(
-          oasysAssessmentPk = oasysAssessmentPk,
-          planType = PlanType.INITIAL,
-          assessmentType = AssessmentType.SAN_SP,
-          userDetails = OasysUserDetails(id = "1", name = "Test Name"),
-        ),
-      )
-      .exchange()
-      .expectStatus().isEqualTo(500)
 
-    val associations = oasysAssociationRepository.findAllByOasysAssessmentPk(oasysAssessmentPk)
-    assertThat(associations).isEmpty()
+    val response = create(request(oasysAssessmentPk, assessmentType = AssessmentType.SP)).created()
+
+    assertThat(response.sanAssessmentId).isEqualTo(UUID(0, 0))
+    assertThat(associations(oasysAssessmentPk).keys).containsExactly(EntityType.AAP_PLAN)
+    assertThat(flags(response.sentencePlanId)).isEmpty()
   }
 
   @Test
-  fun `it does not publish an event when create fails`() {
-    stubAAPCreateAssessment(500, "SENTENCE_PLAN", UUID.randomUUID())
-    stubAAPCreateAssessment(500, "STRENGTHS_AND_NEEDS", UUID.randomUUID())
+  fun `it links an existing SP and SAN when previous PKs are supplied`() {
+    val previousOasysPk = getRandomOasysPk()
+    val oasysAssessmentPk = getRandomOasysPk()
+    val planUuid = aap.createPlan()
+    val sanUuid = aap.createSan()
+    associate(previousOasysPk, EntityType.AAP_PLAN, planUuid)
+    associate(previousOasysPk, EntityType.AAP_SAN, sanUuid)
+
+    val response = create(request(oasysAssessmentPk, previousOasysSpPk = previousOasysPk, previousOasysSanPk = previousOasysPk)).created()
+
+    assertThat(response.sentencePlanId).isEqualTo(planUuid)
+    assertThat(response.sanAssessmentId).isEqualTo(sanUuid)
+
+    val associations = associations(oasysAssessmentPk)
+    assertThat(associations[EntityType.AAP_PLAN]?.entityUuid).isEqualTo(planUuid)
+    assertThat(associations[EntityType.AAP_PLAN]?.baseVersion).isEqualTo(response.sentencePlanVersion)
+    assertThat(associations[EntityType.AAP_SAN]?.entityUuid).isEqualTo(sanUuid)
+    assertThat(associations[EntityType.AAP_SAN]?.baseVersion).isEqualTo(response.sanAssessmentVersion)
+
+    assertThat(flags(planUuid)).containsExactly("SAN_BETA")
+    assertThat(flags(sanUuid)).containsExactly("SAN_BETA")
+  }
+
+  @Test
+  fun `it links an existing SP and creates a new SAN`() {
+    val previousOasysPk = getRandomOasysPk()
+    val oasysAssessmentPk = getRandomOasysPk()
+    val planUuid = aap.createPlan()
+    associate(previousOasysPk, EntityType.AAP_PLAN, planUuid)
+
+    val response = create(request(oasysAssessmentPk, previousOasysSpPk = previousOasysPk)).created()
+
+    assertThat(response.sentencePlanId).isEqualTo(planUuid)
+    assertThat(response.sanAssessmentId).isNotEqualTo(UUID(0, 0))
+
+    val associations = associations(oasysAssessmentPk)
+    assertThat(associations[EntityType.AAP_PLAN]?.entityUuid).isEqualTo(planUuid)
+    assertThat(associations[EntityType.AAP_SAN]?.entityUuid).isEqualTo(response.sanAssessmentId)
+    assertThat(aap.assessment(response.sanAssessmentId).assessmentType).isEqualTo("STRENGTHS_AND_NEEDS")
+    assertThat(flags(planUuid)).containsExactly("SAN_BETA")
+  }
+
+  @Test
+  fun `it clears the AAP flags when an SP assessment links an existing sentence plan`() {
+    val previousOasysPk = getRandomOasysPk()
+    val oasysAssessmentPk = getRandomOasysPk()
+    val planUuid = aap.createPlan(flags = listOf("SAN_BETA"))
+    associate(previousOasysPk, EntityType.AAP_PLAN, planUuid)
+
+    create(request(oasysAssessmentPk, assessmentType = AssessmentType.SP, previousOasysSpPk = previousOasysPk)).created()
+
+    assertThat(flags(planUuid)).isEmpty()
+  }
+
+  @Test
+  fun `it keeps the existing sentence plan for a new period of supervision`() {
+    val previousOasysPk = getRandomOasysPk()
+    val oasysAssessmentPk = getRandomOasysPk()
+    val planUuid = aap.createPlan()
+    associate(previousOasysPk, EntityType.AAP_PLAN, planUuid)
+
+    val response = create(
+      request(oasysAssessmentPk, assessmentType = AssessmentType.SP, previousOasysSpPk = previousOasysPk, newPeriodOfSupervision = "Y"),
+    ).created()
+
+    assertThat(response.sentencePlanId).isEqualTo(planUuid)
+    assertThat(associations(oasysAssessmentPk)[EntityType.AAP_PLAN]?.entityUuid).isEqualTo(planUuid)
+  }
+
+  @Test
+  fun `it creates a new sentence plan for a new period of supervision when there is no previous SP`() {
     val oasysAssessmentPk = getRandomOasysPk()
 
-    webTestClient.post().uri("/oasys/create")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .bodyValue(
-        OasysCreateRequest(
-          oasysAssessmentPk = oasysAssessmentPk,
-          planType = PlanType.INITIAL,
-          assessmentType = AssessmentType.SAN_SP,
-          userDetails = OasysUserDetails(id = "1", name = "Test Name"),
-        ),
-      )
-      .exchange()
-      .expectStatus().isEqualTo(500)
+    val response = create(request(oasysAssessmentPk, assessmentType = AssessmentType.SP, newPeriodOfSupervision = "Y")).created()
 
-    val messages = sqsClient.receiveMessage {
-      it.queueUrl(queueUrl)
-        .maxNumberOfMessages(1)
-        .waitTimeSeconds(1)
-        .visibilityTimeout(1)
-        .messageAttributeNames("All")
-    }.messages()
+    assertThat(associations(oasysAssessmentPk)[EntityType.AAP_PLAN]?.entityUuid).isEqualTo(response.sentencePlanId)
+    assertThat(aap.assessment(response.sentencePlanId).assessmentType).isEqualTo("SENTENCE_PLAN")
+  }
 
-    assertThat(messages).isEmpty()
+  @Test
+  fun `it returns a 500, stores nothing and publishes no event when AAP fails`() {
+    // The previous association points at an assessment AAP doesn't have, so AAP rejects the batch.
+    val previousOasysPk = getRandomOasysPk()
+    val oasysAssessmentPk = getRandomOasysPk()
+    associate(previousOasysPk, EntityType.AAP_PLAN, UUID.randomUUID())
+
+    create(request(oasysAssessmentPk, previousOasysSpPk = previousOasysPk)).expectStatus().is5xxServerError
+
+    assertThat(oasysAssociationRepository.findAllByOasysAssessmentPk(oasysAssessmentPk)).isEmpty()
+    assertThat(receiveMessages(waitSeconds = 1)).isEmpty()
   }
 
   @Test
@@ -203,149 +259,23 @@ class CreateTest : IntegrationTestBase() {
   }
 
   @Test
-  fun `it successfully links existing SP and SAN when previous PKs are supplied`() {
-    val planUuid = UUID.randomUUID()
-    val sanUuid = UUID.randomUUID()
-
-    stubAAPCreateAssessment(201, "SENTENCE_PLAN", planUuid)
-    stubAAPCreateAssessment(201, "STRENGTHS_AND_NEEDS", sanUuid)
-    stubAAPUpdateFlags()
-
-    val previousOasysPk = getRandomOasysPk()
-    val oasysAssessmentPk = getRandomOasysPk()
-
-    val (planAssociation, sanAssociation) = oasysAssociationRepository.saveAll(
-      listOf(
-        OasysAssociationEntity(
-          oasysAssessmentPk = previousOasysPk,
-          entityType = EntityType.AAP_PLAN,
-          entityUuid = planUuid,
-        ),
-        OasysAssociationEntity(
-          oasysAssessmentPk = previousOasysPk,
-          entityType = EntityType.AAP_SAN,
-          entityUuid = sanUuid,
-        ),
-      ),
-    )
-
-    webTestClient.post().uri("/oasys/create")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .bodyValue(
-        OasysCreateRequest(
-          previousOasysSanPk = previousOasysPk,
-          previousOasysSpPk = previousOasysPk,
-          oasysAssessmentPk = oasysAssessmentPk,
-          planType = PlanType.INITIAL,
-          assessmentType = AssessmentType.SAN_SP,
-          userDetails = OasysUserDetails(id = "1", name = "Test Name"),
-        ),
-      )
-      .exchange()
-      .expectStatus().isCreated
-    val associations = oasysAssociationRepository.findAllByOasysAssessmentPk(oasysAssessmentPk)
-    val persistedSentencePlanAssociation = associations.firstOrNull { it.entityType == EntityType.AAP_PLAN }
-    val persistedSanAssociation = associations.firstOrNull { it.entityType == EntityType.AAP_SAN }
-    assertThat(persistedSentencePlanAssociation?.oasysAssessmentPk).isEqualTo(oasysAssessmentPk)
-    assertThat(persistedSanAssociation?.oasysAssessmentPk).isEqualTo(oasysAssessmentPk)
-    assertThat(persistedSentencePlanAssociation?.entityUuid).isEqualTo(planAssociation.entityUuid)
-    assertThat(persistedSanAssociation?.entityUuid).isEqualTo(sanAssociation.entityUuid)
-    verifyAAPUpdateFlags(planAssociation.entityUuid, listOf("SAN_BETA"))
-  }
-
-  @Test
-  fun `it clears AAP flags when an SP assessment links an existing sentence plan`() {
-    val previousOasysPk = getRandomOasysPk()
-    val oasysAssessmentPk = getRandomOasysPk()
-    val sentencePlanUuid = UUID.fromString("3fa85f64-5717-4562-b3fc-2c963f66afa6")
-
-    oasysAssociationRepository.save(
-      OasysAssociationEntity(
-        oasysAssessmentPk = previousOasysPk,
-        entityType = EntityType.AAP_PLAN,
-        entityUuid = sentencePlanUuid,
-      ),
-    )
-
-    webTestClient.post().uri("/oasys/create")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .bodyValue(
-        OasysCreateRequest(
-          previousOasysSpPk = previousOasysPk,
-          oasysAssessmentPk = oasysAssessmentPk,
-          planType = PlanType.INITIAL,
-          assessmentType = AssessmentType.SP,
-          userDetails = OasysUserDetails(id = "1", name = "Test Name"),
-        ),
-      )
-      .exchange()
-      .expectStatus().isCreated
-
-    verifyAAPUpdateFlags(sentencePlanUuid, emptyList())
-  }
-
-  @Test
   fun `it returns a conflict status where an association already exists with the oasys PK`() {
     val oasysAssessmentPk = getRandomOasysPk()
+    associate(oasysAssessmentPk, EntityType.AAP_SAN, UUID.randomUUID())
 
-    oasysAssociationRepository.save(
-      OasysAssociationEntity(
-        oasysAssessmentPk = oasysAssessmentPk,
-        entityUuid = UUID.randomUUID(),
-        entityType = EntityType.AAP_SAN,
-      ),
-    )
-
-    webTestClient.post().uri("/oasys/create")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .bodyValue(
-        OasysCreateRequest(
-          oasysAssessmentPk = oasysAssessmentPk,
-          planType = PlanType.INITIAL,
-          assessmentType = AssessmentType.SAN_SP,
-          userDetails = OasysUserDetails(id = "1", name = "Test Name"),
-        ),
-      )
-      .exchange()
-      .expectStatus().isEqualTo(409)
+    create(request(oasysAssessmentPk)).expectStatus().isEqualTo(409)
   }
 
   @Test
   fun `it returns a 404 not found when a previous oasys PK is supplied that does not have an association`() {
-    val previousOasysPk = getRandomOasysPk()
-    val oasysAssessmentPk = getRandomOasysPk()
-
-    webTestClient.post().uri("/oasys/create")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .bodyValue(
-        OasysCreateRequest(
-          previousOasysSanPk = previousOasysPk,
-          oasysAssessmentPk = oasysAssessmentPk,
-          planType = PlanType.INITIAL,
-          assessmentType = AssessmentType.SAN_SP,
-          userDetails = OasysUserDetails(id = "1", name = "Test Name"),
-        ),
-      )
-      .exchange()
-      .expectStatus().isNotFound
+    create(request(getRandomOasysPk(), previousOasysSanPk = getRandomOasysPk())).expectStatus().isNotFound
   }
 
   @Test
   fun `it returns 400 when validation errors occur in the body`() {
     val invalidPk = "012345678901234A"
 
-    val response = webTestClient.post().uri("/oasys/create")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .bodyValue(
-        OasysCreateRequest(
-          previousOasysSanPk = invalidPk,
-          oasysAssessmentPk = invalidPk,
-          planType = PlanType.INITIAL,
-          assessmentType = AssessmentType.SAN_SP,
-          userDetails = OasysUserDetails(id = "1", name = "Test Name"),
-        ),
-      )
-      .exchange()
+    val response = create(request(invalidPk, previousOasysSanPk = invalidPk))
       .expectStatus().isBadRequest
       .expectBody<ErrorResponse>()
       .returnResult()
@@ -354,124 +284,5 @@ class CreateTest : IntegrationTestBase() {
     assertThat(response.responseBody?.developerMessage).contains("previousOasysSanPk - size must be between 1 and 15")
     assertThat(response.responseBody?.developerMessage).contains("oasysAssessmentPk - Must only contain numeric characters")
     assertThat(response.responseBody?.developerMessage).contains("oasysAssessmentPk - size must be between 1 and 15")
-  }
-
-  @Test
-  fun `it only creates a sentence plan for an SP assessment`() {
-    val planUuid = UUID.randomUUID()
-    stubAAPCreateAssessment(201, "SENTENCE_PLAN", planUuid)
-    val oasysAssessmentPk = getRandomOasysPk()
-
-    val response = webTestClient.post().uri("/oasys/create")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .bodyValue(
-        OasysCreateRequest(
-          oasysAssessmentPk = oasysAssessmentPk,
-          planType = PlanType.INITIAL,
-          assessmentType = AssessmentType.SP,
-          userDetails = OasysUserDetails(id = "1", name = "Test Name"),
-        ),
-      )
-      .exchange()
-      .expectStatus().isCreated
-      .expectBody<OasysVersionedEntityResponse>()
-      .returnResult()
-      .responseBody
-
-    assertThat(response?.sentencePlanId).isEqualTo(planUuid)
-    assertThat(response?.sanAssessmentId).isEqualTo(UUID(0, 0))
-    assertThat(aap.commandsSent("CreateAssessmentCommand").map { it.path("assessmentType").asText() }).containsExactly("SENTENCE_PLAN")
-    assertThat(oasysAssociationRepository.findAllByOasysAssessmentPk(oasysAssessmentPk).map { it.entityType }).containsExactly(EntityType.AAP_PLAN)
-  }
-
-  @Test
-  fun `it links an existing SP and creates a new SAN`() {
-    val existingPlanUuid = UUID.randomUUID()
-    val newSanUuid = UUID.randomUUID()
-    stubAAPCreateAssessment(201, "STRENGTHS_AND_NEEDS", newSanUuid)
-
-    val previousOasysPk = getRandomOasysPk()
-    val oasysAssessmentPk = getRandomOasysPk()
-    oasysAssociationRepository.save(
-      OasysAssociationEntity(oasysAssessmentPk = previousOasysPk, entityType = EntityType.AAP_PLAN, entityUuid = existingPlanUuid),
-    )
-
-    val response = webTestClient.post().uri("/oasys/create")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .bodyValue(
-        OasysCreateRequest(
-          previousOasysSpPk = previousOasysPk,
-          oasysAssessmentPk = oasysAssessmentPk,
-          planType = PlanType.INITIAL,
-          assessmentType = AssessmentType.SAN_SP,
-          userDetails = OasysUserDetails(id = "1", name = "Test Name"),
-        ),
-      )
-      .exchange()
-      .expectStatus().isCreated
-      .expectBody<OasysVersionedEntityResponse>()
-      .returnResult()
-      .responseBody
-
-    assertThat(response?.sentencePlanId).isEqualTo(existingPlanUuid)
-    assertThat(response?.sanAssessmentId).isEqualTo(newSanUuid)
-
-    val associations = oasysAssociationRepository.findAllByOasysAssessmentPk(oasysAssessmentPk).associateBy { it.entityType }
-    assertThat(associations[EntityType.AAP_PLAN]?.entityUuid).isEqualTo(existingPlanUuid)
-    assertThat(associations[EntityType.AAP_PLAN]?.baseVersion).isEqualTo(response?.sentencePlanVersion)
-    assertThat(associations[EntityType.AAP_SAN]?.entityUuid).isEqualTo(newSanUuid)
-    verifyAAPUpdateFlags(existingPlanUuid, listOf("SAN_BETA"))
-  }
-
-  @Test
-  fun `it resets the linked sentence plan for a new period of supervision`() {
-    val existingPlanUuid = UUID.randomUUID()
-    val previousOasysPk = getRandomOasysPk()
-    val oasysAssessmentPk = getRandomOasysPk()
-    oasysAssociationRepository.save(
-      OasysAssociationEntity(oasysAssessmentPk = previousOasysPk, entityType = EntityType.AAP_PLAN, entityUuid = existingPlanUuid),
-    )
-
-    webTestClient.post().uri("/oasys/create")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .bodyValue(
-        OasysCreateRequest(
-          previousOasysSpPk = previousOasysPk,
-          oasysAssessmentPk = oasysAssessmentPk,
-          planType = PlanType.INITIAL,
-          assessmentType = AssessmentType.SP,
-          userDetails = OasysUserDetails(id = "1", name = "Test Name"),
-          newPeriodOfSupervision = "Y",
-        ),
-      )
-      .exchange()
-      .expectStatus().isCreated
-
-    assertThat(aap.commandsSent("UpdateAssessmentPropertiesCommand").map { it.path("assessmentUuid").asText() })
-      .containsExactly(existingPlanUuid.toString())
-    assertThat(oasysAssociationRepository.findAllByOasysAssessmentPk(oasysAssessmentPk).single().entityUuid).isEqualTo(existingPlanUuid)
-  }
-
-  @Test
-  fun `it creates a new sentence plan for a new period of supervision when there is no previous SP`() {
-    val planUuid = UUID.randomUUID()
-    stubAAPCreateAssessment(201, "SENTENCE_PLAN", planUuid)
-    val oasysAssessmentPk = getRandomOasysPk()
-
-    webTestClient.post().uri("/oasys/create")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .bodyValue(
-        OasysCreateRequest(
-          oasysAssessmentPk = oasysAssessmentPk,
-          planType = PlanType.INITIAL,
-          assessmentType = AssessmentType.SP,
-          userDetails = OasysUserDetails(id = "1", name = "Test Name"),
-          newPeriodOfSupervision = "Y",
-        ),
-      )
-      .exchange()
-      .expectStatus().isCreated
-
-    assertThat(oasysAssociationRepository.findAllByOasysAssessmentPk(oasysAssessmentPk).single().entityUuid).isEqualTo(planUuid)
   }
 }

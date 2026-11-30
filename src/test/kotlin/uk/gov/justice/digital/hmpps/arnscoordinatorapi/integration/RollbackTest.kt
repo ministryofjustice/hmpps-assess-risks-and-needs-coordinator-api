@@ -33,7 +33,6 @@ class RollbackTest : IntegrationTestBase() {
 
   @BeforeEach
   fun setUp() {
-    stubGrantToken()
     oasysAssessmentPk = getRandomOasysPk()
     planUuid = UUID.randomUUID()
     sanUuid = UUID.randomUUID()
@@ -100,18 +99,6 @@ class RollbackTest : IntegrationTestBase() {
     assertThat(response?.sentencePlanVersion).isEqualTo(2)
     assertThat(planVersion?.createdBy).isEqualTo(OasysEvent.ROLLED_BACK)
   }
-
-//  @Test
-//  fun `it returns a 409 when the SAN assessment is already rolled back`() {
-//    stubAssessmentsRollback(409)
-//
-//    val response = request(oasysAssessmentPk)
-//      .expectStatus().isEqualTo(409)
-//      .expectBody(ErrorResponse::class.java)
-//      .returnResult().responseBody
-//
-//    assertThat(response?.userMessage).isEqualTo("Failed to roll back ASSESSMENT entity due to a conflict, Unable to roll back this assessment version")
-//  }
 
   @Test
   fun `it returns a 500 when the sentence plan version does not exist`() {
