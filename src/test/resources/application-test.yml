@@ -10,12 +10,18 @@ app:
     hmpps-auth:
       base-url: http://localhost:8090/auth
     aap-api:
-      base-url: http://localhost:8093
+      base-url: ${aap-api.base-url:http://localhost:8080}
   client:
-    id: test
-    secret: test
+    id: ${CLIENT_ID:hmpps-assess-risks-and-needs-oastub-ui}
+    secret: ${CLIENT_SECRET:clientsecret}
 
 spring:
+  security:
+    oauth2:
+      client:
+        provider:
+          hmpps-auth:
+            token-uri: ${hmpps-auth.base-url:http://localhost:9090/auth}/oauth/token
   datasource:
     url: jdbc:h2:mem:./COORDINATOR;MODE=PostgreSQL;DEFAULT_NULL_ORDERING=HIGH;INIT=CREATE SCHEMA IF NOT EXISTS COORDINATOR
     driver-class-name: org.h2.Driver
