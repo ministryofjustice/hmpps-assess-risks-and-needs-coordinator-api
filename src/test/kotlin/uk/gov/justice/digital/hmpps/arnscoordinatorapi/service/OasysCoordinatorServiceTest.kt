@@ -55,6 +55,7 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.requ
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UndeleteAssessmentCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateAssessmentPropertiesCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateFlagsCommand
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.hook.StartNewPeriodOfSupervision
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.promise.CommandPromise
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.promise.QueryPromise
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.AssessmentVersionQuery
@@ -416,8 +417,12 @@ class OasysCoordinatorServiceTest {
       val response = service.create(request(assessmentType = AssessmentType.SP, previousOasysSpPk = "999", newPeriodOfSupervision = "Y"))
 
       val commands = dispatchedCommands()
-      assertThat(commands.filterIsInstance<UpdateAssessmentPropertiesCommand>().single().assessmentUuid).isEqualTo(existingPlanUuid)
+      assertThat(commands.size).isEqualTo(2)
       assertThat(commands.filterIsInstance<UpdateFlagsCommand>().single().assessmentUuid).isEqualTo(existingPlanUuid)
+      commands.filterIsInstance<UpdateAssessmentPropertiesCommand>().single().let {
+        assertThat(it.assessmentUuid).isEqualTo(existingPlanUuid)
+        assertThat(it.hooks).isEqualTo(listOf(StartNewPeriodOfSupervision))
+      }
 
       val planVersion = createdVersions.single()
       assertThat(planVersion.createdBy).isEqualTo(OasysEvent.CREATED)

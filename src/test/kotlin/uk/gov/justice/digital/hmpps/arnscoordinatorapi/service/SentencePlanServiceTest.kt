@@ -16,6 +16,7 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.CoordinatorExce
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.AAPUser
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.IdentifierType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.PropertyValue
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.hook.StartNewPeriodOfSupervision
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.AssessmentVersionQueryResult
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.Collection
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.CollectionItem
@@ -173,5 +174,6 @@ class SentencePlanServiceTest {
 
     assertThat(command.assessmentUuid).isEqualTo(entityUuid)
     assertThat(command.user).isEqualTo(AAPUser(id = "user-id", name = "User Name"))
+    assertThat(command.hooks).isEqualTo(listOf(StartNewPeriodOfSupervision))
   }
 }

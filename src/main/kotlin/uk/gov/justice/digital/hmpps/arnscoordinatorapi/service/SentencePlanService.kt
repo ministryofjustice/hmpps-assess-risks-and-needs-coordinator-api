@@ -7,6 +7,7 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.CoordinatorExce
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.CreateAssessmentCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.PropertyValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateAssessmentPropertiesCommand
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.hook.StartNewPeriodOfSupervision
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.AssessmentVersionQueryResult
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.SingleValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.AAPAssessmentType
@@ -31,7 +32,7 @@ class SentencePlanService {
   fun reset(request: OasysCreateRequest, entityUuid: UUID) = UpdateAssessmentPropertiesCommand(
     assessmentUuid = entityUuid,
     user = request.userDetails.toAAPUser(),
-    hooks = listOf(), // TODO: add ze hook
+    hooks = listOf(StartNewPeriodOfSupervision),
   )
 }
 
