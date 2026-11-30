@@ -9,8 +9,11 @@ import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
 import jakarta.persistence.Table
 import org.hibernate.annotations.SQLRestriction
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.MissingEntityTypeException
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 @Entity
@@ -45,4 +48,10 @@ data class OasysAssociationEntity(
 
   @Column(nullable = false)
   var baseVersion: Long = 0,
-)
+) {
+  val requiredEntityType: EntityType
+    get() = entityType ?: throw MissingEntityTypeException(this)
+
+  val baseVersionTimestamp: LocalDateTime
+    get() = LocalDateTime.ofInstant(Instant.ofEpochMilli(baseVersion), ZoneOffset.UTC)
+}

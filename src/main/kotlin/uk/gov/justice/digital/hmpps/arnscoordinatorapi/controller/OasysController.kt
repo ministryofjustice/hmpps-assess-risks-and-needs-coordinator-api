@@ -30,14 +30,32 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.Oasys
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.OasysGetResponse
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.OasysMessageResponse
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.OasysVersionedEntityResponse
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.OasysCoordinatorService
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.operation.CounterSign
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.operation.Create
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.operation.Get
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.operation.GetAssociations
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.operation.Lock
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.operation.Merge
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.operation.Rollback
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.operation.Sign
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.operation.SoftDelete
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.operation.Undelete
 import uk.gov.justice.hmpps.kotlin.common.ErrorResponse
 
 @RestController
 @Tag(name = "OASys")
 @RequestMapping("\${app.self.endpoints.oasys}")
 class OasysController(
-  private val oasysCoordinatorService: OasysCoordinatorService,
+  private val getOperation: Get,
+  private val createOperation: Create,
+  private val mergeOperation: Merge,
+  private val signOperation: Sign,
+  private val counterSignOperation: CounterSign,
+  private val lockOperation: Lock,
+  private val rollbackOperation: Rollback,
+  private val softDeleteOperation: SoftDelete,
+  private val undeleteOperation: Undelete,
+  private val getAssociationsOperation: GetAssociations,
 ) {
   @RequestMapping(path = ["/{oasysAssessmentPK}"], method = [RequestMethod.GET])
   @Operation(description = "Get the latest version of entities associated with an OASys Assessment PK")
@@ -67,7 +85,7 @@ class OasysController(
     @Size(min = Constraints.OASYS_PK_MIN_LENGTH, max = Constraints.OASYS_PK_MAX_LENGTH)
     @Pattern(regexp = "\\d+", message = "Must only contain numeric characters")
     @Valid oasysAssessmentPK: String,
-  ): OasysGetResponse = oasysCoordinatorService.get(oasysAssessmentPK)
+  ): OasysGetResponse = getOperation.execute(oasysAssessmentPK)
 
   @RequestMapping(path = ["/create"], method = [RequestMethod.POST])
   @Operation(description = "Create entities and associate them with an OASys assessment PK")
@@ -99,7 +117,7 @@ class OasysController(
   @ResponseStatus(HttpStatus.CREATED)
   fun create(
     @RequestBody @Valid request: OasysCreateRequest,
-  ): OasysVersionedEntityResponse = oasysCoordinatorService.create(request)
+  ): OasysVersionedEntityResponse = createOperation.execute(request)
 
   @RequestMapping(path = ["/merge"], method = [RequestMethod.POST])
   @Operation(description = "Transfer associated entities from one PK to another")
@@ -126,7 +144,7 @@ class OasysController(
   )
   fun merge(
     @RequestBody @Valid request: OasysMergeRequest,
-  ): OasysMessageResponse = oasysCoordinatorService.merge(request)
+  ): OasysMessageResponse = mergeOperation.execute(request)
 
   @RequestMapping(path = ["/{oasysAssessmentPK}/sign"], method = [RequestMethod.POST])
   @Operation(description = "Signs the latest version of all entities associated with the provided OASys Assessment PK")
@@ -162,7 +180,7 @@ class OasysController(
     @Pattern(regexp = "\\d+", message = "Must only contain numeric characters")
     @Valid oasysAssessmentPK: String,
     @RequestBody @Valid request: OasysSignRequest,
-  ): OasysVersionedEntityResponse = oasysCoordinatorService.sign(request, oasysAssessmentPK)
+  ): OasysVersionedEntityResponse = signOperation.execute(request, oasysAssessmentPK)
 
   @RequestMapping(path = ["/{oasysAssessmentPK}/counter-sign"], method = [RequestMethod.POST])
   @Operation(description = "Marks the entity version's as counter-signed.")
@@ -194,7 +212,7 @@ class OasysController(
     @Pattern(regexp = "\\d+", message = "Must only contain numeric characters")
     @Valid oasysAssessmentPK: String,
     @RequestBody @Valid request: OasysCounterSignRequest,
-  ): OasysVersionedEntityResponse = oasysCoordinatorService.counterSign(oasysAssessmentPK, request)
+  ): OasysVersionedEntityResponse = counterSignOperation.execute(oasysAssessmentPK, request)
 
   @RequestMapping(path = ["/{oasysAssessmentPK}/lock"], method = [RequestMethod.POST])
   @Operation(description = "Locks the latest version of all associated entities.")
@@ -228,7 +246,7 @@ class OasysController(
     oasysAssessmentPK: String,
     @RequestBody @Valid
     request: OasysGenericRequest,
-  ): OasysVersionedEntityResponse = oasysCoordinatorService.lock(request, oasysAssessmentPK)
+  ): OasysVersionedEntityResponse = lockOperation.execute(request, oasysAssessmentPK)
 
   @RequestMapping(path = ["/{oasysAssessmentPK}/rollback"], method = [RequestMethod.POST])
   @Operation(description = "Create a new \"ROLLBACK\" version of specified entities")
@@ -261,7 +279,7 @@ class OasysController(
     @Valid oasysAssessmentPK: String,
     @RequestBody @Valid
     request: OasysRollbackRequest,
-  ): OasysVersionedEntityResponse = oasysCoordinatorService.rollback(request, oasysAssessmentPK)
+  ): OasysVersionedEntityResponse = rollbackOperation.execute(request, oasysAssessmentPK)
 
   @RequestMapping(path = ["/{oasysAssessmentPK}/soft-delete"], method = [RequestMethod.POST])
   @Operation(description = "Soft-deletes associations for OASys Assessment PK")
@@ -293,7 +311,7 @@ class OasysController(
     @Pattern(regexp = "\\d+", message = "Must only contain numeric characters")
     @Valid oasysAssessmentPK: String,
     @RequestBody @Valid request: OasysGenericRequest,
-  ): OasysVersionedEntityResponse = oasysCoordinatorService.softDelete(request, oasysAssessmentPK)
+  ): OasysVersionedEntityResponse = softDeleteOperation.execute(request, oasysAssessmentPK)
 
   @RequestMapping(path = ["/{oasysAssessmentPK}/undelete"], method = [RequestMethod.POST])
   @Operation(description = "Undeletes associations for OASys Assessment PK")
@@ -325,7 +343,7 @@ class OasysController(
     @Pattern(regexp = "\\d+", message = "Must only contain numeric characters")
     @Valid oasysAssessmentPK: String,
     @RequestBody @Valid request: OasysGenericRequest,
-  ): OasysVersionedEntityResponse = oasysCoordinatorService.undelete(request, oasysAssessmentPK)
+  ): OasysVersionedEntityResponse = undeleteOperation.execute(request, oasysAssessmentPK)
 
   @RequestMapping(path = ["/{oasysAssessmentPK}/associations"], method = [RequestMethod.GET])
   @Operation(description = "Return the associations for OASys Assessment PK")
@@ -357,5 +375,5 @@ class OasysController(
     @Valid oasysAssessmentPK: String,
     @RequestParam planVersion: Long?,
     @RequestParam assessmentVersion: Long?,
-  ): OasysAssociationsResponse = oasysCoordinatorService.getAssociations(oasysAssessmentPK, planVersion, assessmentVersion)
+  ): OasysAssociationsResponse = getAssociationsOperation.execute(oasysAssessmentPK, planVersion, assessmentVersion)
 }

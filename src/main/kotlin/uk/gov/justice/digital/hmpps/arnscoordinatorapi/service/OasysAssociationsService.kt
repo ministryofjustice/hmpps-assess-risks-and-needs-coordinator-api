@@ -2,6 +2,7 @@ package uk.gov.justice.digital.hmpps.arnscoordinatorapi.service
 
 import org.springframework.stereotype.Service
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.EntityAssociationDetails
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.NoAssociationsException
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysAssociationEntity
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.repository.OasysAssociationRepository
@@ -16,6 +17,9 @@ class OasysAssociationsService(
   } else {
     oasysAssociationRepository.findAllByOasysAssessmentPk(oasysAssessmentPk)
   }
+
+  fun associationsFor(oasysAssessmentPk: String): List<OasysAssociationEntity> = findAssociationsByPk(oasysAssessmentPk)
+    .ifEmpty { throw NoAssociationsException(oasysAssessmentPk) }
 
   fun findAssociationsByPkAndType(oasysAssessmentPk: String, entityType: EntityType): List<OasysAssociationEntity> = oasysAssociationRepository.findAllByOasysAssessmentPkAndEntityType(oasysAssessmentPk, entityType)
 
@@ -38,6 +42,12 @@ class OasysAssociationsService(
     .toMap()
 
   fun findAllIncludingDeleted(entityUuid: UUID): List<OasysAssociationEntity> = oasysAssociationRepository.findAllByEntityUuidIncludingDeleted(entityUuid)
+
+  /** Where the association's versions end: the base version of the next association to the same entity, if any */
+  fun versionTo(association: OasysAssociationEntity): Long? = findAllIncludingDeleted(association.entityUuid)
+    .filter { it.createdAt > association.createdAt }
+    .minByOrNull { it.createdAt }
+    ?.baseVersion
 
   fun getExistingAssociationTypes(oasysAssessmentPk: String): List<EntityType> = oasysAssociationRepository
     .findAllByOasysAssessmentPk(oasysAssessmentPk)

@@ -21,7 +21,8 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.Oasys
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.VersionsResponse
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.OasysAssociationsService
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.OasysCoordinatorService
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.operation.GetByEntityId
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.operation.GetVersions
 import uk.gov.justice.hmpps.kotlin.common.ErrorResponse
 import java.util.UUID
 
@@ -30,7 +31,8 @@ import java.util.UUID
 @Validated
 @RequestMapping("entity")
 class EntityController(
-  private val oasysCoordinatorService: OasysCoordinatorService,
+  private val getVersionsOperation: GetVersions,
+  private val getByEntityIdOperation: GetByEntityId,
   private val oasysAssociationsService: OasysAssociationsService,
 ) {
   @RequestMapping(path = ["/associations"], method = [RequestMethod.POST])
@@ -81,7 +83,7 @@ class EntityController(
     @Parameter(description = "Entity UUID. SAN or SP entity ID", required = true, example = "90a71d16-fecd-4e1a-85b9-98178bf0f8d0")
     @PathVariable
     @Valid entityUuid: UUID,
-  ): VersionsResponse = oasysCoordinatorService.getVersionsByEntityId(entityUuid)
+  ): VersionsResponse = getVersionsOperation.execute(entityUuid)
 
   @RequestMapping(path = ["/{entityUuid}/{entityType}"], method = [RequestMethod.GET])
   @Operation(description = "Get the latest version of the provided entity type associated with the OASys Assessment PK linked to the provided entity id")
@@ -113,5 +115,5 @@ class EntityController(
     @PathVariable
     @Pattern(regexp = "AAP_PLAN|AAP_SAN", message = "Entity type is not supported")
     @Valid entityType: String,
-  ): OasysGetResponse = oasysCoordinatorService.getByEntityId(entityUuid, EntityType.valueOf(entityType))
+  ): OasysGetResponse = getByEntityIdOperation.execute(entityUuid, EntityType.valueOf(entityType))
 }

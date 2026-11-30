@@ -5,11 +5,13 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.EntityAssociationDetails
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.NoAssociationsException
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysAssociationEntity
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.repository.OasysAssociationRepository
@@ -37,6 +39,46 @@ class OasysAssociationsServiceTest {
     regionPrisonCode = regionPrisonCode,
     baseVersion = baseVersion,
   )
+
+  @Nested
+  inner class AssociationsFor {
+    @Test
+    fun `returns the associations for the PK`() {
+      val associations = listOf(association())
+      whenever(repository.findAllByOasysAssessmentPk(oasysAssessmentPk)).thenReturn(associations)
+
+      assertEquals(associations, service.associationsFor(oasysAssessmentPk))
+    }
+
+    @Test
+    fun `throws when the PK has no associations`() {
+      whenever(repository.findAllByOasysAssessmentPk(oasysAssessmentPk)).thenReturn(emptyList())
+
+      assertThrows<NoAssociationsException> { service.associationsFor(oasysAssessmentPk) }
+    }
+  }
+
+  @Nested
+  inner class VersionTo {
+    private val entityUuid = UUID.randomUUID()
+    private val first = association(entityUuid = entityUuid, createdAt = LocalDateTime.parse("2026-01-01T09:00:00"), baseVersion = 100)
+    private val second = association(entityUuid = entityUuid, createdAt = LocalDateTime.parse("2026-01-02T09:00:00"), baseVersion = 200)
+    private val third = association(entityUuid = entityUuid, createdAt = LocalDateTime.parse("2026-01-03T09:00:00"), baseVersion = 300)
+
+    @Test
+    fun `is the base version of the next association to the same entity`() {
+      whenever(repository.findAllByEntityUuidIncludingDeleted(entityUuid)).thenReturn(listOf(third, first, second))
+
+      assertEquals(200L, service.versionTo(first))
+    }
+
+    @Test
+    fun `is null for the latest association`() {
+      whenever(repository.findAllByEntityUuidIncludingDeleted(entityUuid)).thenReturn(listOf(first, second, third))
+
+      assertNull(service.versionTo(third))
+    }
+  }
 
   @Nested
   inner class FindAssociationsByPk {
