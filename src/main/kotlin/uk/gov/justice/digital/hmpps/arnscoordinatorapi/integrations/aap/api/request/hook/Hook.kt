@@ -6,5 +6,6 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "type")
 @JsonSubTypes(
   JsonSubTypes.Type(value = UpdateOasysDataMapping::class, name = "UpdateOasysDataMapping"),
+  JsonSubTypes.Type(value = StartNewPeriodOfSupervision::class, name = "StartNewPeriodOfSupervision"),
 )
 sealed interface Hook

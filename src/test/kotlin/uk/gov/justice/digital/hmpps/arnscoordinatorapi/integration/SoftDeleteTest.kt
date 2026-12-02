@@ -3,21 +3,20 @@ package uk.gov.justice.digital.hmpps.arnscoordinatorapi.integration
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.expectBody
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.associations.repository.EntityType
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.associations.repository.OasysAssociation
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.associations.repository.OasysAssociationRepository
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.controller.request.OasysGenericRequest
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.controller.response.OasysVersionedEntityResponse
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.entity.OasysUserDetails
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.versioning.persistence.OasysEvent
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.versioning.persistence.OasysVersionEntity
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.versioning.persistence.OasysVersionRepository
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.OasysGenericRequest
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.dto.OasysUserDetails
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.OasysVersionedEntityResponse
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysAssociationEntity
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysEvent
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysVersionEntity
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.repository.OasysAssociationRepository
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.repository.OasysVersionRepository
 import uk.gov.justice.hmpps.kotlin.common.ErrorResponse
 import java.time.LocalDateTime
 import java.util.UUID
@@ -30,41 +29,35 @@ class SoftDeleteTest : IntegrationTestBase() {
   @Autowired
   lateinit var oasysVersionRepository: OasysVersionRepository
 
-  @BeforeEach
-  fun setUp() {
-    stubGrantToken()
-    stubAAPSoftDeleteAssessment()
-  }
-
   @Test
   fun `it successfully soft-deletes an existing association`() {
     val oasysAssessmentPk = getRandomOasysPk()
     val unaffectedOasysAssessmentPk = getRandomOasysPk()
-    val assessmentUuid = UUID.fromString("61369578-18f5-488c-bc99-7cc6249f39a2")
-    val planUuid = UUID.randomUUID()
+    val assessmentUuid = aap.createSan()
+    val planUuid = aap.createPlan()
     oasysAssociationRepository.saveAll(
       listOf(
-        OasysAssociation(
+        OasysAssociationEntity(
           createdAt = LocalDateTime.now().minusDays(1),
           oasysAssessmentPk = unaffectedOasysAssessmentPk,
           entityType = EntityType.AAP_PLAN,
           entityUuid = planUuid,
           baseVersion = 1,
         ),
-        OasysAssociation(
+        OasysAssociationEntity(
           createdAt = LocalDateTime.now().minusDays(1),
           oasysAssessmentPk = unaffectedOasysAssessmentPk,
           entityType = EntityType.AAP_SAN,
           entityUuid = assessmentUuid,
           baseVersion = 1,
         ),
-        OasysAssociation(
+        OasysAssociationEntity(
           oasysAssessmentPk = oasysAssessmentPk,
           entityType = EntityType.AAP_PLAN,
           entityUuid = planUuid,
           baseVersion = 2,
         ),
-        OasysAssociation(
+        OasysAssociationEntity(
           oasysAssessmentPk = oasysAssessmentPk,
           entityType = EntityType.AAP_SAN,
           entityUuid = assessmentUuid,
@@ -135,7 +128,7 @@ class SoftDeleteTest : IntegrationTestBase() {
     assertThat(deletedPlanVersions).hasSize(1)
     assertThat(deletedPlanVersions.map { it.version }).isEqualTo(listOf<Long>(2))
 
-    oasysAssociationRepository.findAllByEntityUuidIncludingDeleted(assessmentUuid, assessmentTypeConfig.enabledEntityTypes()).run {
+    oasysAssociationRepository.findAllByEntityUuidIncludingDeleted(assessmentUuid).run {
       assertEquals(2, count())
       map {
         assertTrue(
@@ -148,7 +141,10 @@ class SoftDeleteTest : IntegrationTestBase() {
       }
     }
 
-    oasysAssociationRepository.findAllByEntityUuidIncludingDeleted(planUuid, assessmentTypeConfig.enabledEntityTypes()).run {
+    assertThat(aap.dailyVersions(planUuid)).describedAs("AAP plan versions").isEmpty()
+    assertThat(aap.dailyVersions(assessmentUuid)).describedAs("AAP SAN versions").isEmpty()
+
+    oasysAssociationRepository.findAllByEntityUuidIncludingDeleted(planUuid).run {
       assertEquals(2, count())
       map {
         assertTrue(
@@ -165,18 +161,18 @@ class SoftDeleteTest : IntegrationTestBase() {
   @Test
   fun `it successfully soft-deletes the only existing association`() {
     val oasysAssessmentPk = getRandomOasysPk()
-    val assessmentUuid = UUID.randomUUID()
-    val planUuid = UUID.randomUUID()
+    val assessmentUuid = aap.createSan()
+    val planUuid = aap.createPlan()
 
     oasysAssociationRepository.saveAll(
       listOf(
-        OasysAssociation(
+        OasysAssociationEntity(
           oasysAssessmentPk = oasysAssessmentPk,
           entityType = EntityType.AAP_PLAN,
           entityUuid = planUuid,
           baseVersion = 0,
         ),
-        OasysAssociation(
+        OasysAssociationEntity(
           oasysAssessmentPk = oasysAssessmentPk,
           entityType = EntityType.AAP_SAN,
           entityUuid = assessmentUuid,
@@ -225,48 +221,19 @@ class SoftDeleteTest : IntegrationTestBase() {
     assertThat(deletedPlanVersions).hasSize(1)
     assertThat(deletedPlanVersions.map { it.version }).isEqualTo(listOf<Long>(0))
 
-    oasysAssociationRepository.findAllByEntityUuidIncludingDeleted(assessmentUuid, assessmentTypeConfig.enabledEntityTypes()).run {
+    oasysAssociationRepository.findAllByEntityUuidIncludingDeleted(assessmentUuid).run {
       assertEquals(1, count())
       assertTrue(all { it.deleted })
     }
 
-    oasysAssociationRepository.findAllByEntityUuidIncludingDeleted(planUuid, assessmentTypeConfig.enabledEntityTypes()).run {
+    assertThat(aap.dailyVersions(planUuid)).describedAs("AAP plan versions").isEmpty()
+    assertThat(aap.dailyVersions(assessmentUuid)).describedAs("AAP SAN versions").isEmpty()
+
+    oasysAssociationRepository.findAllByEntityUuidIncludingDeleted(planUuid).run {
       assertEquals(1, count())
       assertTrue(all { it.deleted })
     }
   }
-
-//  @Test
-//  fun `it returns a 409 when the SAN assessment is already soft-deleted`() {
-//    stubAssessmentsSoftDelete(409)
-//
-//    val oasysAssessmentPk = getRandomOasysPk()
-//    oasysAssociationRepository.saveAll(
-//      listOf(
-//        OasysAssociation(
-//          oasysAssessmentPk = oasysAssessmentPk,
-//          entityType = EntityType.AAP_SAN,
-//          entityUuid = UUID.fromString("5fa85f64-5717-4562-b3fc-2c963f66afa6"),
-//        ),
-//      ),
-//    )
-//
-//    val response = webTestClient.post().uri("/oasys/$oasysAssessmentPk/soft-delete")
-//      .header(HttpHeaders.CONTENT_TYPE, "application/json")
-//      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-//      .bodyValue(
-//        OasysGenericRequest(
-//          userDetails = OasysUserDetails(id = "1", name = "Test Name"),
-//        ),
-//      )
-//      .accept(MediaType.APPLICATION_JSON)
-//      .exchange()
-//      .expectStatus().isEqualTo(409)
-//      .expectBody(ErrorResponse::class.java)
-//      .returnResult().responseBody
-//
-//    assertThat(response?.userMessage).startsWith("Failed to soft-delete ASSESSMENT versions from 0 to null due to a conflict, Unable to soft-delete the requested assessment versions")
-//  }
 
   @Test
   fun `it returns a 500 when the sentence plan has no versions to soft-delete`() {
@@ -274,7 +241,7 @@ class SoftDeleteTest : IntegrationTestBase() {
     val planUuid = UUID.randomUUID()
     oasysAssociationRepository.saveAll(
       listOf(
-        OasysAssociation(
+        OasysAssociationEntity(
           oasysAssessmentPk = oasysAssessmentPk,
           entityType = EntityType.AAP_PLAN,
           entityUuid = planUuid,
@@ -296,7 +263,7 @@ class SoftDeleteTest : IntegrationTestBase() {
       .expectBody(ErrorResponse::class.java)
       .returnResult().responseBody
 
-    assertThat(response?.userMessage).isEqualTo("Failed to soft-delete association for $oasysAssessmentPk, Something went wrong while deleting versions for entity $planUuid")
+    assertThat(response?.userMessage).startsWith("No versions found for entity $planUuid between 0 to ")
   }
 
   @Test

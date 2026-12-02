@@ -4,6 +4,7 @@ import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.WebTestClient
 import org.springframework.test.web.reactive.server.expectBody
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.VersionsResponse
+import uk.gov.justice.hmpps.kotlin.common.ErrorResponse
 import java.util.UUID
 
 object GetEntityVersionsHelper {
@@ -18,14 +19,11 @@ object GetEntityVersionsHelper {
     return getResponse
   }
 
-  fun getEntityVersionsNotFound(webTestClient: WebTestClient, assessmentUuid: UUID): String? {
-    val getResponse = webTestClient.get().uri("/entity/versions/$assessmentUuid")
+  fun getEntityVersionsNotFound(webTestClient: WebTestClient, assessmentUuid: UUID): ErrorResponse? =
+    webTestClient.get().uri("/entity/versions/$assessmentUuid")
       .accept(MediaType.APPLICATION_JSON)
       .exchange()
       .expectStatus().isNotFound
-      .expectBody<String>()
+      .expectBody<ErrorResponse>()
       .returnResult().responseBody
-
-    return getResponse
-  }
 }
