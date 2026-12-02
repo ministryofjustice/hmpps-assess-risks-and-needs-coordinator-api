@@ -1,9 +1,16 @@
--- The seeded oastub client can't query the Assessment Platform API, which requires ROLE_AAP__COORDINATOR_RW
--- (or one of a few other AAP roles), so grant it here for the local/CI stack.
-UPDATE oauth2_authorization_consent
-SET authorities = authorities || ',ROLE_AAP__COORDINATOR_RW'
-WHERE principal_name = 'hmpps-assess-risks-and-needs-oastub-ui';
+-- Add auth client (auth_code flow) for local dev. Client secret is clientsecret
+INSERT INTO oauth_client_details (client_id, access_token_validity, additional_information, authorities, authorized_grant_types, autoapprove, client_secret, refresh_token_validity, resource_ids, scope, web_server_redirect_uri)
+VALUES ('hmpps-arns-assessment-platform-ui', 3600, '{}', null, 'authorization_code,refresh_token', 'read,write', '$2a$10$lBwbziQlLfiCnn8Kj1PfMujEcLdsJYlYSNJvBRO638gCYTS9yN0xm', 43200, null, 'read,write', 'http://localhost:3000,http://localhost:3000/sign-in/callback,http://localhost:3000/sign-in/hmpps-auth/callback,http://aap-ui:3000,http://aap-ui:3000/sign-in/callback,http://aap-ui:3000/sign-in/hmpps-auth/callback');
 
+-- Add system client (S2S calls) for local dev with ARNS roles. Client secret is clientsecret
+INSERT INTO oauth_client_details (client_id, access_token_validity, additional_information, authorities, authorized_grant_types, autoapprove, client_secret, refresh_token_validity, resource_ids, scope, web_server_redirect_uri)
+VALUES ('hmpps-arns-assessment-platform-ui-system', 1200, '{}', 'ROLE_AAP__FRONTEND_RW,ROLE_STRENGTHS_AND_NEEDS_OASYS', 'client_credentials', 'read,write', '$2a$10$lBwbziQlLfiCnn8Kj1PfMujEcLdsJYlYSNJvBRO638gCYTS9yN0xm', 43200, null, 'read,write', null);
+
+-- Add E2E test client (S2S calls) for integration tests. Client secret is clientsecret
+INSERT INTO oauth_client_details (client_id, access_token_validity, additional_information, authorities, authorized_grant_types, autoapprove, client_secret, refresh_token_validity, resource_ids, scope, web_server_redirect_uri)
+VALUES ('hmpps-arns-assessment-platform-ui-e2e', 1200, '{}', 'ROLE_AAP__FRONTEND_RW,ROLE_STRENGTHS_AND_NEEDS_OASYS', 'client_credentials', 'read,write', '$2a$10$lBwbziQlLfiCnn8Kj1PfMujEcLdsJYlYSNJvBRO638gCYTS9yN0xm', 43200, null, 'read,write', null);
+
+-- Update coordinator API client with required roles for local dev
 UPDATE oauth_client_details
-SET authorities = authorities || ', ROLE_AAP__COORDINATOR_RW'
+SET authorities = 'ROLE_STRENGTHS_AND_NEEDS_OASYS,ROLE_AAP__COORDINATOR_RW'
 WHERE client_id = 'hmpps-assess-risks-and-needs-oastub-ui';
