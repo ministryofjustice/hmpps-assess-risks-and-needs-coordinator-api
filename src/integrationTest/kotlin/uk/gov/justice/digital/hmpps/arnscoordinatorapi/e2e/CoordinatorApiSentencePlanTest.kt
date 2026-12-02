@@ -75,7 +75,7 @@ class CoordinatorApiSentencePlanTest : IntegrationTestBase() {
       .returnResult().responseBody
 
     val getEntityVersionsResponse = getEntityVersionsNotFound(webTestClient, sentencePlanId)
-    assertThat(getEntityVersionsResponse).isEqualTo("No associations found for the provided entityUuid")
+    assertThat(getEntityVersionsResponse?.userMessage).isEqualTo("No associations found for entity $sentencePlanId")
   }
 
   @Test

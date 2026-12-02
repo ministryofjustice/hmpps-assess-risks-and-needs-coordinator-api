@@ -69,7 +69,7 @@ class CoordinatorApiSanTest : IntegrationTestBase() {
       .returnResult().responseBody
 
     val getEntityVersionsResponse = getEntityVersionsNotFound(webTestClient, sanAssessmentUuid)
-    assertThat(getEntityVersionsResponse).isEqualTo("No associations found for the provided entityUuid")
+    assertThat(getEntityVersionsResponse?.userMessage).isEqualTo("No associations found for entity $sanAssessmentUuid")
   }
 
   @Test
