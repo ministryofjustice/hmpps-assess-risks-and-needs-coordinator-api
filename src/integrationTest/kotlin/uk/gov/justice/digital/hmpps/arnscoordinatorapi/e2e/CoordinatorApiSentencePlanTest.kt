@@ -47,12 +47,7 @@ class CoordinatorApiSentencePlanTest : IntegrationTestBase() {
 
     sentencePlanId = createOasysResponse?.sentencePlanId!!
 
-    val getEntityResponse = webTestClient.get().uri("/entity/$sentencePlanId/AAP_PLAN")
-      .accept(MediaType.APPLICATION_JSON)
-      .exchange()
-      .expectStatus().isOk
-      .expectBody<OasysGetResponse>()
-      .returnResult().responseBody
+    val getEntityResponse = getEntitySentencePlan(webTestClient, sentencePlanId)
 
     assertThat(getEntityResponse?.planType).isEqualTo(PlanType.INITIAL)
     assertThat(getEntityResponse?.planComplete).isEqualTo(PlanState.INCOMPLETE)
@@ -61,13 +56,7 @@ class CoordinatorApiSentencePlanTest : IntegrationTestBase() {
   @Test
   @Order(1)
   fun `lock plan`() {
-    webTestClient.post().uri("/oasys/$oasysPk/lock")
-      .bodyValue(oasysGenericRequest)
-      .accept(MediaType.APPLICATION_JSON)
-      .exchange()
-      .expectStatus().isOk
-      .expectBody<OasysVersionedEntityResponse>()
-      .returnResult().responseBody
+    lock(webTestClient, oasysPk, oasysGenericRequest)
 
     val getEntityVersionsResponse = getEntityVersions(webTestClient, sentencePlanId)
     assertThat(getEntityVersionsResponse?.allVersions?.get(today)?.planVersion?.status).isEqualTo("LOCKED")
