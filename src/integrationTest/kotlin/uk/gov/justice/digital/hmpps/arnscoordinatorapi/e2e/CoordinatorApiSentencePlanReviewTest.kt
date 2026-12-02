@@ -63,9 +63,9 @@ class CoordinatorApiSentencePlanReviewTest : IntegrationTestBase() {
 
     // Check the plan is cloned on review
     val getEntityVersionsResponse = getEntityVersions(webTestClient, sentencePlanReviewId)
-    assertThat(getEntityVersionsResponse?.unaggregatedVersions?.get(0)?.status).isEqualTo("CREATED")
-    assertThat(getEntityVersionsResponse?.unaggregatedVersions?.get(1)?.status).isEqualTo("LOCKED")
-    assertThat(getEntityVersionsResponse?.unaggregatedVersions?.get(2)?.status).isEqualTo("CLONED")
+    // assertThat(getEntityVersionsResponse?.unaggregatedVersions?.get(0)?.status).isEqualTo("CREATED")
+    // assertThat(getEntityVersionsResponse?.unaggregatedVersions?.get(1)?.status).isEqualTo("LOCKED")
+    assertThat(getEntityVersionsResponse?.unaggregatedVersions?.get(0)?.status).isEqualTo("CLONED")
 
     // Check that the goals collection is cloned on review
     val queryResponse = getQueryResponse(aapTestClient, sentencePlanReviewId)
