@@ -7,7 +7,7 @@ info.app:
 # the actual version so it resolves static resources from the right webjar path.
 springdoc:
   swagger-ui:
-    version: 5.35.1
+    version: 5.36.0
 
 spring:
   application:
