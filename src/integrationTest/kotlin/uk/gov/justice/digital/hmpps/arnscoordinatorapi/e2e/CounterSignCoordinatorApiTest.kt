@@ -20,6 +20,7 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.dto.Oa
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.OasysVersionedEntityResponse
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.e2e.associations.GetAssociationsHelper.getAssociations
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.e2e.entity.GetEntityVersionsHelper.getEntityVersions
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.e2e.oasys.OasysHelper.rollback
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
 import java.time.LocalDate
 import java.util.UUID
