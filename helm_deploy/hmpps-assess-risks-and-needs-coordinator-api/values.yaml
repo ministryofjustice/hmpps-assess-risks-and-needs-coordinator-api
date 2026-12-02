@@ -21,6 +21,8 @@ generic-service:
     SERVER_PORT: "8080"
     APPLICATIONINSIGHTS_CONNECTION_STRING: "InstrumentationKey=$(APPINSIGHTS_INSTRUMENTATIONKEY)"
     APPLICATIONINSIGHTS_CONFIGURATION_FILE: applicationinsights.json
+    PLAN_TYPE: AAP_PLAN
+    ASSESSMENT_TYPE: ASSESSMENT
 
   # Pre-existing kubernetes secrets to load as environment variables in the deployment.
   # namespace_secrets:
@@ -41,11 +43,6 @@ generic-service:
 
     sqs-arns-coordinator-queue:
       HMPPS_SQS_QUEUES_COORDINATOR_QUEUE_NAME: "sqs_queue_name"
-
-  allowlist:
-    groups:
-      - internal
-      - prisons
 
 global:
   environment: ""
