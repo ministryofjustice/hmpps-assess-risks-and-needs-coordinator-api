@@ -19,11 +19,12 @@ object GetEntityVersionsHelper {
     return getResponse
   }
 
-  fun getEntityVersionsNotFound(webTestClient: WebTestClient, assessmentUuid: UUID): ErrorResponse? =
-    webTestClient.get().uri("/entity/versions/$assessmentUuid")
-      .accept(MediaType.APPLICATION_JSON)
-      .exchange()
-      .expectStatus().isNotFound
-      .expectBody<ErrorResponse>()
-      .returnResult().responseBody
+  fun getEntityVersionsNotFound(webTestClient: WebTestClient, assessmentUuid: UUID): ErrorResponse? = webTestClient
+    .get()
+    .uri("/entity/versions/$assessmentUuid")
+    .accept(MediaType.APPLICATION_JSON)
+    .exchange()
+    .expectStatus().isNotFound
+    .expectBody<ErrorResponse>()
+    .returnResult().responseBody
 }
