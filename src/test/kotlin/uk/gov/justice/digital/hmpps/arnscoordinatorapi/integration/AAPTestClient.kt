@@ -6,7 +6,6 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.requ
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.AddCollectionItemCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.CreateAssessmentCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.CreateCollectionCommand
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.PropertyValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.SoftDeleteAssessmentCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.Timeline
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateAssessmentAnswersCommand
@@ -14,6 +13,8 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.requ
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.AssessmentVersionQuery
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.DailyVersionsQuery
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.DailyVersionDetails
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.SingleValue
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.Value
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.AAPAssessmentType
 import java.time.LocalDateTime
 import java.util.UUID
@@ -38,7 +39,7 @@ class AAPTestClient(
 
   fun createAssessment(
     assessmentType: AAPAssessmentType,
-    properties: Map<String, PropertyValue> = emptyMap(),
+    properties: Map<String, Value> = emptyMap(),
     flags: List<String> = emptyList(),
     formVersion: String,
   ): UUID = aapApi.dispatch(
@@ -51,11 +52,11 @@ class AAPTestClient(
     ),
   ).assessmentUuid
 
-  fun updateAnswers(assessmentUuid: UUID, answers: Map<String, PropertyValue>) = aapApi.dispatch(
+  fun updateAnswers(assessmentUuid: UUID, answers: Map<String, Value>) = aapApi.dispatch(
     UpdateAssessmentAnswersCommand(assessmentUuid = assessmentUuid, user = user, added = answers),
   )
 
-  fun updateProperties(assessmentUuid: UUID, properties: Map<String, PropertyValue>) = aapApi.dispatch(
+  fun updateProperties(assessmentUuid: UUID, properties: Map<String, Value>) = aapApi.dispatch(
     UpdateAssessmentPropertiesCommand(
       assessmentUuid = assessmentUuid,
       user = user,
@@ -92,6 +93,6 @@ class AAPTestClient(
   ).versions
 
   companion object {
-    fun single(value: String) = PropertyValue(type = "Single", value = value)
+    fun single(value: String) = SingleValue(value)
   }
 }
