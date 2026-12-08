@@ -3,11 +3,9 @@ package uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.operation
 import org.junit.jupiter.api.BeforeEach
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
-import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.mock
-import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.config.Clock
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.dto.OasysUserDetails
@@ -64,6 +62,9 @@ abstract class OperationTestBase {
   protected val createdUuids = mutableMapOf<String, UUID>()
   protected val queryResults = mutableListOf<(Query<*>) -> QueryResult?>()
 
+  // Every query sent to AAP, whether sent on its own or as promises
+  protected val sentQueries = mutableListOf<Query<*>>()
+
   // Every batch of commands sent to AAP, whether dispatched as plain commands or as promises
   protected val dispatchedBatches = mutableListOf<List<Command<*>>>()
 
@@ -91,10 +92,9 @@ abstract class OperationTestBase {
     }
 
     whenever(aapApi.query(any<List<QueryPromise<*>>>())).doAnswer { invocation ->
-      invocation.getArgument<List<QueryPromise<*>>>(0).forEach { promise ->
-        promise.resolve(queryResults.firstNotNullOfOrNull { it(promise.query) } ?: error("No AAP query result registered for ${promise.query}"))
-      }
+      invocation.getArgument<List<QueryPromise<*>>>(0).forEach { promise -> promise.resolve(resultFor(promise.query)) }
     }
+    whenever(aapApi.query(any<Query<QueryResult>>())).doAnswer { invocation -> resultFor(invocation.getArgument<Query<*>>(0)) }
 
     whenever(oasysAssociationsService.save(any())).doAnswer { it.getArgument(0) }
     // Built on the finders the tests stub, so they're exercised for real
@@ -144,6 +144,11 @@ abstract class OperationTestBase {
     else -> CommandSuccessResult()
   }
 
+  protected fun resultFor(query: Query<*>): QueryResult {
+    sentQueries.add(query)
+    return queryResults.firstNotNullOfOrNull { it(query) } ?: error("No AAP query result registered for $query")
+  }
+
   protected fun dispatchedCommands(): List<Command<*>> = dispatchedBatches.single()
 
   protected fun givenAapIsDown() {
@@ -151,10 +156,7 @@ abstract class OperationTestBase {
     doThrow(CoordinatorException("AAP is down")).whenever(aapApi).dispatch(any<List<Command<*>>>())
   }
 
-  protected fun dispatchedQueries(): List<Query<*>> = argumentCaptor<List<QueryPromise<*>>>()
-    .apply { verify(aapApi).query(capture()) }
-    .firstValue
-    .map { it.query }
+  protected fun dispatchedQueries(): List<Query<*>> = sentQueries.toList()
 
   protected fun versionPayloads() = publishedEvents.map { it.message as VersionPayload }
 }
