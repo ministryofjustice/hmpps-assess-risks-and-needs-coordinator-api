@@ -3,30 +3,39 @@ package uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.operation
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import tools.jackson.module.kotlin.jacksonObjectMapper
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.config.Clock
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.config.toAAPTimestamp
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.AssessmentType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.OasysCreateRequest
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.SanAssessmentType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.OasysVersionedEntityResponse
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.events.OasysEventFactory
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.events.OasysEventPublisher
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.ConflictException
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.NoAssociationsForEntityException
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.AAPApi
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.AAPUser
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.AssessmentIdentifier
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.ClearAssessmentCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.CreateAssessmentCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.PropertyValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.Timeline
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateAssessmentPropertiesCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateFlagsCommand
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.hook.PrepopulateFromOasys
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.hook.StartNewPeriodOfSupervision
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.hook.UpdateOasysDataMapping
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.hook.formconfig.FormConfig
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.promise.CommandPromise
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.promise.then
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.AssessmentVersionQuery
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.AAPAssessmentType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysAssociationEntity
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysEvent
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.OasysAssociationsService
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.OasysVersionService
+import java.time.LocalDateTime
 import java.util.UUID
 
 @Service
@@ -36,6 +45,7 @@ class Create(
   private val oasysEventPublisher: OasysEventPublisher,
   private val oasysEventFactory: OasysEventFactory,
   private val aapApi: AAPApi,
+  private val clock: Clock,
 ) {
   @Transactional
   fun execute(requestData: OasysCreateRequest): OasysVersionedEntityResponse {
@@ -69,7 +79,7 @@ class Create(
     response: OasysVersionedEntityResponse,
   ): CommandPromise<*> = when (entityType) {
     EntityType.AAP_PLAN -> createPlanCommand(requestData)
-    EntityType.AAP_SAN -> createSanCommand(requestData)
+    EntityType.AAP_SAN -> createSanCommand(requestData, clock.now())
   }.then { result ->
     OasysAssociationEntity(
       oasysAssessmentPk = requestData.oasysAssessmentPk,
@@ -117,7 +127,50 @@ class Create(
       resetPlanCommand(request, existingAssociation.entityUuid).then {}.run(commands::add)
     }
 
+    if (entityType == EntityType.AAP_SAN) {
+      changeSanPathwayCommand(request, existingAssociation.entityUuid)
+        ?.then {}?.run(commands::add)
+
+      UpdateAssessmentPropertiesCommand(
+        assessmentUuid = existingAssociation.entityUuid,
+        user = request.userDetails.toAAPUser(),
+        added = mutableMapOf(
+          "OASYS_LINKED" to PropertyValue(type = "Single", value = clock.now().toAAPTimestamp()),
+        ).also { properties ->
+          request.sanAssessmentType?.let { properties["SAN_ASSESSMENT_TYPE"] = PropertyValue(type = "Single", value = it.name) }
+        },
+      ).then {}.run(commands::add)
+    }
+
     return commands
+  }
+
+  private fun changeSanPathwayCommand(
+    request: OasysCreateRequest,
+    assessmentUuid: UUID,
+  ): ClearAssessmentCommand? {
+    val newPathway = request.sanAssessmentType ?: return null
+
+    val assessment = AssessmentVersionQuery(
+      user = AAPUser.COORDINATOR,
+      assessmentIdentifier = AssessmentIdentifier(assessmentUuid),
+    ).run(aapApi::query)
+
+    val previousPathway = SanAssessmentType.from(assessment)
+
+    if (previousPathway == newPathway) return null
+
+    return ClearAssessmentCommand(
+      assessmentUuid = assessmentUuid,
+      user = request.userDetails.toAAPUser(),
+      properties = listOf("*_section_complete", "is_user_submitted_*"),
+      collections = listOf("OFFENCE_ANALYSIS_VICTIM"),
+      timeline = Timeline(
+        type = "PATHWAY_CHANGE",
+        data = mapOf("previousPathway" to previousPathway.name, "newPathway" to newPathway.name),
+      ),
+      hooks = listOf(updateOasysDataMappingHook(assessment.formVersion)),
+    )
   }
 
   companion object {
@@ -140,25 +193,35 @@ class Create(
       hooks = listOf(StartNewPeriodOfSupervision),
     )
 
-    fun createSanCommand(request: OasysCreateRequest): CreateAssessmentCommand {
-      val formVersion = "v1.0"
+    fun createSanCommand(request: OasysCreateRequest, now: LocalDateTime): CreateAssessmentCommand {
+      val formVersion = "v2.0"
+
       return CreateAssessmentCommand(
         assessmentType = AAPAssessmentType.STRENGTHS_AND_NEEDS.name,
         formVersion = formVersion,
+        properties = mutableMapOf(
+          "OASYS_CREATED" to PropertyValue(type = "Single", value = now.toAAPTimestamp()),
+        ).also { properties ->
+          request.sanAssessmentType?.let { properties["SAN_ASSESSMENT_TYPE"] = PropertyValue(type = "Single", value = it.name) }
+        },
         identifiers = request.identifiers(),
         flags = request.assessmentType.toFlags(),
         user = request.userDetails.toAAPUser(),
-        hooks = listOf(
-          UpdateOasysDataMapping(
-            formConfig = objectMapper.readValue(
-              requireNotNull(Create::class.java.getResourceAsStream("/san/formconfig/$formVersion.json")) {
-                "Missing form config fixture: src/main/resources/san/formconfig/$formVersion.json"
-              },
-              FormConfig::class.java,
-            ),
-          ),
+        hooks = listOfNotNull(
+          prepopulateFromOasysHook(request),
+          updateOasysDataMappingHook(formVersion),
         ),
       )
     }
+
+    fun prepopulateFromOasysHook(request: OasysCreateRequest) = request.oasysData
+      ?.takeIf { request.sanAssessmentType != SanAssessmentType.CUSTODY && it.isNotEmpty() }
+      ?.let(::PrepopulateFromOasys)
+
+    fun updateOasysDataMappingHook(formVersion: String) = UpdateOasysDataMapping(
+      formConfig = requireNotNull(Create::class.java.getResourceAsStream("/san/formconfig/$formVersion.json")) {
+        "Missing form config resource: /san/formconfig/$formVersion.json"
+      }.use { objectMapper.readValue(it, FormConfig::class.java) },
+    )
   }
 }
