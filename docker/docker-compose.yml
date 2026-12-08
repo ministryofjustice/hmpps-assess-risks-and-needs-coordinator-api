@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:18
+    image: postgres:19
     healthcheck:
       test: [ "CMD", "pg_isready", "-U", "root" ]
       interval: 2s
