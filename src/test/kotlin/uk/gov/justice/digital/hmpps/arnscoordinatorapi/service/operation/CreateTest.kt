@@ -22,12 +22,12 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.NoAssociationsF
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.AAPUser
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.CreateAssessmentCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.IdentifierType
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.PropertyValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.Timeline
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateAssessmentPropertiesCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateFlagsCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.hook.StartNewPeriodOfSupervision
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.hook.UpdateOasysDataMapping
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.SingleValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.AAPAssessmentType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.plan.PlanType
@@ -110,7 +110,7 @@ class CreateTest : OperationTestBase() {
 
     val planCommand = dispatchedCommands().filterIsInstance<CreateAssessmentCommand>().first()
     assertThat(planCommand.formVersion).isEqualTo("v1.0")
-    assertThat(planCommand.properties).isEqualTo(mapOf("PLAN_TYPE" to PropertyValue(type = "Single", value = "INITIAL")))
+    assertThat(planCommand.properties).isEqualTo(mapOf("PLAN_TYPE" to SingleValue("INITIAL")))
     assertThat(planCommand.identifiers?.mapKeys { it.key.name }).isEqualTo(mapOf("CRN" to "X123456", "NOMIS_ID" to "A1234BC"))
   }
 
@@ -299,7 +299,7 @@ class CreateTest : OperationTestBase() {
 
       assertThat(command.assessmentType).isEqualTo("SENTENCE_PLAN")
       assertThat(command.formVersion).isEqualTo("v1.0")
-      assertThat(command.properties).isEqualTo(mapOf("PLAN_TYPE" to PropertyValue(type = "Single", value = "REVIEW")))
+      assertThat(command.properties).isEqualTo(mapOf("PLAN_TYPE" to SingleValue("REVIEW")))
       assertThat(command.flags).containsExactly("SAN_BETA")
       assertThat(command.user).isEqualTo(AAPUser(id = "user-id", name = "User Name"))
       assertThat(command.identifiers).isNull()

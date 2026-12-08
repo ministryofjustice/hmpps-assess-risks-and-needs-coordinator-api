@@ -11,7 +11,6 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.e2e.command.response.Comm
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.e2e.command.response.CreateCollectionItemResult
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.e2e.command.response.CreateCollectionResult
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.AAPUser
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.PropertyValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.MultiValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.SingleValue
 import java.util.UUID
@@ -22,7 +21,7 @@ object UpdateCommandHelper {
       assessmentUuid = assessmentUuid,
       user = AAPUser("test-user", "Test User"),
       added = mapOf(
-        "thinking_behaviours_attitudes_risk_sexual_harm" to PropertyValue(type = "Single", value = "YES"),
+        "thinking_behaviours_attitudes_risk_sexual_harm" to SingleValue("YES"),
       ),
       removed = listOf(),
     )
