@@ -10,9 +10,9 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.ConflictExcepti
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.NoAssociationsException
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.AAPApi
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.Command
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.PropertyValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.Timeline
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateAssessmentPropertiesCommand
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.SingleValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.service.OasysAssociationsService
 import java.util.UUID
 
@@ -54,7 +54,7 @@ class Merge(
         commands[association.entityUuid] = UpdateAssessmentPropertiesCommand(
           assessmentUuid = association.entityUuid,
           user = request.userDetails.toAAPUser(),
-          added = mapOf("MERGED" to PropertyValue(type = "Single", value = "Y")),
+          added = mapOf("MERGED" to SingleValue("Y")),
           timeline = Timeline(type = "MERGED"),
         )
       }

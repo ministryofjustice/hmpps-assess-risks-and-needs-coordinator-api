@@ -26,7 +26,6 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.requ
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.ClearAssessmentCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.CreateAssessmentCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.IdentifierType
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.PropertyValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.Timeline
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateAssessmentPropertiesCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateFlagsCommand
@@ -144,7 +143,7 @@ class CreateTest : OperationTestBase() {
 
     val planCommand = dispatchedCommands().filterIsInstance<CreateAssessmentCommand>().first()
     assertThat(planCommand.formVersion).isEqualTo("v1.0")
-    assertThat(planCommand.properties).isEqualTo(mapOf("PLAN_TYPE" to PropertyValue(type = "Single", value = "INITIAL")))
+    assertThat(planCommand.properties).isEqualTo(mapOf("PLAN_TYPE" to SingleValue("INITIAL")))
     assertThat(planCommand.identifiers?.mapKeys { it.key.name }).isEqualTo(mapOf("CRN" to "X123456", "NOMIS_ID" to "A1234BC"))
   }
 
@@ -326,7 +325,7 @@ class CreateTest : OperationTestBase() {
     assertThat(creates.getValue(AAPAssessmentType.STRENGTHS_AND_NEEDS.name).hooks).contains(PrepopulateFromOasys(mapOf("o3-4" to "2")))
     assertThat(creates.getValue(AAPAssessmentType.SENTENCE_PLAN.name).hooks).isNull()
     assertThat(creates.getValue(AAPAssessmentType.STRENGTHS_AND_NEEDS.name).properties?.get("OASYS_CREATED"))
-      .isEqualTo(PropertyValue(type = "Single", value = nowTimestamp))
+      .isEqualTo(SingleValue(nowTimestamp))
   }
 
   @Test
@@ -343,7 +342,7 @@ class CreateTest : OperationTestBase() {
       UpdateAssessmentPropertiesCommand(
         assessmentUuid = existingSanUuid,
         user = aapUser,
-        added = mapOf("OASYS_LINKED" to PropertyValue(type = "Single", value = nowTimestamp)),
+        added = mapOf("OASYS_LINKED" to SingleValue(nowTimestamp)),
       ),
     )
     assertThat(dispatchedCommands()).noneMatch { it.hooks.orEmpty().any { hook -> hook is PrepopulateFromOasys } }
@@ -362,8 +361,8 @@ class CreateTest : OperationTestBase() {
         assessmentUuid = existingSanUuid,
         user = aapUser,
         added = mapOf(
-          "OASYS_LINKED" to PropertyValue(type = "Single", value = nowTimestamp),
-          "SAN_ASSESSMENT_TYPE" to PropertyValue(type = "Single", value = "CUSTODY"),
+          "OASYS_LINKED" to SingleValue(nowTimestamp),
+          "SAN_ASSESSMENT_TYPE" to SingleValue("CUSTODY"),
         ),
       ),
     )
@@ -433,7 +432,7 @@ class CreateTest : OperationTestBase() {
         UpdateAssessmentPropertiesCommand::class,
       )
       assertThat((sanCommands.last() as UpdateAssessmentPropertiesCommand).added["SAN_ASSESSMENT_TYPE"])
-        .isEqualTo(PropertyValue(type = "Single", value = "CUSTODY"))
+        .isEqualTo(SingleValue("CUSTODY"))
 
       val sanVersion = createdVersions.single { it.entityUuid == existingSanUuid }
       assertThat(sanVersion.createdBy).isEqualTo(OasysEvent.CLONED)
@@ -476,7 +475,7 @@ class CreateTest : OperationTestBase() {
 
       assertThat(command.assessmentType).isEqualTo("SENTENCE_PLAN")
       assertThat(command.formVersion).isEqualTo("v1.0")
-      assertThat(command.properties).isEqualTo(mapOf("PLAN_TYPE" to PropertyValue(type = "Single", value = "REVIEW")))
+      assertThat(command.properties).isEqualTo(mapOf("PLAN_TYPE" to SingleValue("REVIEW")))
       assertThat(command.flags).containsExactly("SAN_BETA")
       assertThat(command.user).isEqualTo(AAPUser(id = "user-id", name = "User Name"))
       assertThat(command.identifiers).isNull()
@@ -534,8 +533,8 @@ class CreateTest : OperationTestBase() {
 
       assertThat(command.properties).isEqualTo(
         mapOf(
-          "OASYS_CREATED" to PropertyValue(type = "Single", value = nowTimestamp),
-          "SAN_ASSESSMENT_TYPE" to PropertyValue(type = "Single", value = "COMMUNITY"),
+          "OASYS_CREATED" to SingleValue(nowTimestamp),
+          "SAN_ASSESSMENT_TYPE" to SingleValue("COMMUNITY"),
         ),
       )
     }

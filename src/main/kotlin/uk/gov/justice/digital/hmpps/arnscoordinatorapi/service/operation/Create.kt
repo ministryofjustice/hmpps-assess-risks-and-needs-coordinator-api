@@ -18,7 +18,6 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.requ
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.AssessmentIdentifier
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.ClearAssessmentCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.CreateAssessmentCommand
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.PropertyValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.Timeline
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateAssessmentPropertiesCommand
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateFlagsCommand
@@ -29,6 +28,7 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.requ
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.promise.CommandPromise
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.promise.then
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.query.AssessmentVersionQuery
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.SingleValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.AAPAssessmentType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysAssociationEntity
@@ -135,9 +135,9 @@ class Create(
         assessmentUuid = existingAssociation.entityUuid,
         user = request.userDetails.toAAPUser(),
         added = mutableMapOf(
-          "OASYS_LINKED" to PropertyValue(type = "Single", value = clock.now().toAAPTimestamp()),
+          "OASYS_LINKED" to SingleValue(clock.now().toAAPTimestamp()),
         ).also { properties ->
-          request.sanAssessmentType?.let { properties["SAN_ASSESSMENT_TYPE"] = PropertyValue(type = "Single", value = it.name) }
+          request.sanAssessmentType?.let { properties["SAN_ASSESSMENT_TYPE"] = SingleValue(it.name) }
         },
       ).then {}.run(commands::add)
     }
@@ -180,7 +180,7 @@ class Create(
       assessmentType = AAPAssessmentType.SENTENCE_PLAN.name,
       formVersion = "v1.0",
       properties = mapOf(
-        "PLAN_TYPE" to PropertyValue(type = "Single", value = request.planType.name),
+        "PLAN_TYPE" to SingleValue(request.planType.name),
       ),
       identifiers = request.identifiers(),
       flags = request.assessmentType.toFlags(),
@@ -195,14 +195,13 @@ class Create(
 
     fun createSanCommand(request: OasysCreateRequest, now: LocalDateTime): CreateAssessmentCommand {
       val formVersion = "v2.0"
-
       return CreateAssessmentCommand(
         assessmentType = AAPAssessmentType.STRENGTHS_AND_NEEDS.name,
         formVersion = formVersion,
         properties = mutableMapOf(
-          "OASYS_CREATED" to PropertyValue(type = "Single", value = now.toAAPTimestamp()),
+          "OASYS_CREATED" to SingleValue(now.toAAPTimestamp()),
         ).also { properties ->
-          request.sanAssessmentType?.let { properties["SAN_ASSESSMENT_TYPE"] = PropertyValue(type = "Single", value = it.name) }
+          request.sanAssessmentType?.let { properties["SAN_ASSESSMENT_TYPE"] = SingleValue(it.name) }
         },
         identifiers = request.identifiers(),
         flags = request.assessmentType.toFlags(),
