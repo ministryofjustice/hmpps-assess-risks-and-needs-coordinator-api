@@ -13,9 +13,9 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.OasysM
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.OasysTransferAssociation
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.ConflictException
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.exception.NoAssociationsException
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.PropertyValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.Timeline
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.request.command.UpdateAssessmentPropertiesCommand
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.SingleValue
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
 
 class MergeTest : OperationTestBase() {
@@ -43,13 +43,13 @@ class MergeTest : OperationTestBase() {
       UpdateAssessmentPropertiesCommand(
         assessmentUuid = planUuid,
         user = aapUser,
-        added = mapOf("MERGED" to PropertyValue(type = "Single", value = "Y")),
+        added = mapOf("MERGED" to SingleValue("Y")),
         timeline = Timeline(type = "MERGED"),
       ),
       UpdateAssessmentPropertiesCommand(
         assessmentUuid = sanUuid,
         user = aapUser,
-        added = mapOf("MERGED" to PropertyValue(type = "Single", value = "Y")),
+        added = mapOf("MERGED" to SingleValue("Y")),
         timeline = Timeline(type = "MERGED"),
       ),
     )
