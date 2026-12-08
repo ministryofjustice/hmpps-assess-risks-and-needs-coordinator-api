@@ -7,6 +7,6 @@ data class CommandsResponse(
 )
 
 data class CommandResponse(
-  val request: Command,
+  val request: Command<*>,
   val result: CommandResult,
 )

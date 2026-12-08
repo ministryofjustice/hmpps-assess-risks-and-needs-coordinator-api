@@ -1,23 +1,22 @@
 package uk.gov.justice.digital.hmpps.arnscoordinatorapi.integration
 
 import org.assertj.core.api.Assertions.assertThat
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.expectBody
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.config.Constraints
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.config.CounterSignOutcome
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.associations.repository.EntityType
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.associations.repository.OasysAssociation
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.associations.repository.OasysAssociationRepository
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.controller.request.OasysCounterSignRequest
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.controller.response.OasysVersionedEntityResponse
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.entity.OasysUserDetails
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.versioning.persistence.OasysEvent
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.versioning.persistence.OasysVersionEntity
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.versioning.persistence.OasysVersionRepository
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.CounterSignOutcome
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.OasysCounterSignRequest
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.dto.OasysUserDetails
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.OasysVersionedEntityResponse
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysAssociationEntity
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysEvent
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysVersionEntity
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.repository.OasysAssociationRepository
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.repository.OasysVersionRepository
 import uk.gov.justice.hmpps.kotlin.common.ErrorResponse
 import java.util.UUID
 
@@ -29,22 +28,17 @@ class CounterSignTest : IntegrationTestBase() {
   @Autowired
   lateinit var oasysVersionRepository: OasysVersionRepository
 
-  @BeforeEach
-  fun setUp() {
-    stubGrantToken()
-  }
-
   @Test
   fun `it successfully countersigns an existing SP and SAN for an oasys PK`() {
     val oasysAssessmentPk = getRandomOasysPk()
     val (planAssociation, sanAssociation) = oasysAssociationRepository.saveAll(
       listOf(
-        OasysAssociation(
+        OasysAssociationEntity(
           oasysAssessmentPk = oasysAssessmentPk,
           entityType = EntityType.AAP_PLAN,
           entityUuid = UUID.randomUUID(),
         ),
-        OasysAssociation(
+        OasysAssociationEntity(
           oasysAssessmentPk = oasysAssessmentPk,
           entityType = EntityType.AAP_SAN,
           entityUuid = UUID.randomUUID(),
@@ -93,49 +87,10 @@ class CounterSignTest : IntegrationTestBase() {
     assertThat(updatedSanVersion?.createdBy).isEqualTo(OasysEvent.COUNTERSIGNED)
   }
 
-//  @Test
-//  fun `it returns a 409 when the SAN assessment is already locked`() {
-//    val oasysAssessmentPk = getRandomOasysPk()
-//    val association = oasysAssociationRepository.save(
-//      OasysAssociation(
-//        oasysAssessmentPk = oasysAssessmentPk,
-//        entityType = EntityType.AAP_SAN,
-//        entityUuid = UUID.fromString("5fa85f64-5717-4562-b3fc-2c963f66afa6"),
-//      ),
-//    )
-//
-//    val countersignedVersion = oasysVersionRepository.save(
-//      OasysVersionEntity(
-//        createdBy = OasysEvent.COUNTERSIGNED,
-//        version = 0,
-//        entityUuid = association.entityUuid,
-//      ),
-//    )
-//
-//    val response = webTestClient.post().uri("/oasys/$oasysAssessmentPk/counter-sign")
-//      .header(HttpHeaders.CONTENT_TYPE, "application/json")
-//      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-//      .bodyValue(
-//        OasysCounterSignRequest(
-//          sanVersionNumber = countersignedVersion.version,
-//          sentencePlanVersionNumber = 0,
-//          outcome = CounterSignOutcome.COUNTERSIGNED,
-//          userDetails = OasysUserDetails(id = "1", name = "Test Name"),
-//        ),
-//      )
-//      .accept(MediaType.APPLICATION_JSON)
-//      .exchange()
-//      .expectStatus().isEqualTo(409)
-//      .expectBody(ErrorResponse::class.java)
-//      .returnResult().responseBody
-//
-//    assertThat(response?.userMessage).isEqualTo("Failed to countersign ASSESSMENT entity due to a conflict")
-//  }
-
   @Test
   fun `it successfully rejects an existing sentence plan without SAN`() {
     val planAssociation = oasysAssociationRepository.save(
-      OasysAssociation(
+      OasysAssociationEntity(
         oasysAssessmentPk = getRandomOasysPk(),
         entityType = EntityType.AAP_PLAN,
         entityUuid = UUID.randomUUID(),

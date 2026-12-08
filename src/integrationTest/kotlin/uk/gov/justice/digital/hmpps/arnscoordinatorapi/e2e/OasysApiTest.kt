@@ -1,10 +1,15 @@
 package uk.gov.justice.digital.hmpps.arnscoordinatorapi.e2e
 
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.within
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.e2e.oasys.CreateOasysHelper.createOasys
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import kotlin.random.Random
 
 @Tag("dev")
@@ -19,6 +24,12 @@ class OasysApiTest : IntegrationTestBase() {
 
     val createOasysResponse = createOasys(webTestClient, crn, oasysPk)
 
-    assertThat(createOasysResponse?.sanAssessmentVersion).isEqualTo(0)
+    val sanVersion = createOasysResponse
+      ?.sanAssessmentVersion!!
+      .run(Instant::ofEpochMilli)
+      .atZone(ZoneId.systemDefault())
+      .toLocalDateTime()
+
+    assertThat(sanVersion).isCloseTo(LocalDateTime.now(), within(5, ChronoUnit.SECONDS))
   }
 }

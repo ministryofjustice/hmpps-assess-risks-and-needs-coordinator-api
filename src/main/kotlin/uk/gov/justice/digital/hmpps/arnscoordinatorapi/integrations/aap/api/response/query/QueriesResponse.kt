@@ -7,6 +7,6 @@ data class QueriesResponse(
 )
 
 data class QueryResponse(
-  val request: Query,
+  val request: Query<*>,
   val result: QueryResult,
 )
