@@ -2,7 +2,7 @@
 # Per environment values which override defaults in hmpps-template-kotlin/values.yaml
 
 generic-service:
-  replicaCount: 1
+  replicaCount: 2
   serviceAccountName: hmpps-arns-assessment-platform-service-account
 
   ingress:
