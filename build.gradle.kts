@@ -83,7 +83,9 @@ tasks.register<Test>("integrationTest") {
   // Optional: Force tests to run even if outputs haven't changed
   outputs.upToDateWhen { false }
 
-  useJUnitPlatform()
+  useJUnitPlatform {
+    providers.environmentVariable("TEST_TAG").orNull?.let { includeTags(it) }
+  }
 }
 
 tasks.named("integrationTest") {
