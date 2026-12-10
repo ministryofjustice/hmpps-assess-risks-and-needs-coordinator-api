@@ -54,4 +54,5 @@ data class AssessmentVersionQueryResult(
   val collections: CollectionsView,
   val collaborators: CollaboratorsView,
   val identifiers: Map<IdentifierType, String>,
+  val flags: List<String> = emptyList(),
 ) : QueryResult

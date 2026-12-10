@@ -7,15 +7,15 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.expectBody
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.associations.repository.EntityType
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.associations.repository.OasysAssociation
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.associations.repository.OasysAssociationRepository
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.controller.request.OasysRollbackRequest
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.controller.response.OasysVersionedEntityResponse
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.entity.OasysUserDetails
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.versioning.persistence.OasysEvent
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.versioning.persistence.OasysVersionEntity
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.versioning.persistence.OasysVersionRepository
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.OasysRollbackRequest
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.dto.OasysUserDetails
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.OasysVersionedEntityResponse
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysAssociationEntity
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysEvent
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysVersionEntity
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.repository.OasysAssociationRepository
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.repository.OasysVersionRepository
 import uk.gov.justice.hmpps.kotlin.common.ErrorResponse
 import java.util.UUID
 
@@ -33,19 +33,18 @@ class RollbackTest : IntegrationTestBase() {
 
   @BeforeEach
   fun setUp() {
-    stubGrantToken()
     oasysAssessmentPk = getRandomOasysPk()
     planUuid = UUID.randomUUID()
     sanUuid = UUID.randomUUID()
 
     oasysAssociationRepository.saveAll(
       listOf(
-        OasysAssociation(
+        OasysAssociationEntity(
           oasysAssessmentPk = oasysAssessmentPk,
           entityType = EntityType.AAP_PLAN,
           entityUuid = planUuid,
         ),
-        OasysAssociation(
+        OasysAssociationEntity(
           oasysAssessmentPk = oasysAssessmentPk,
           entityType = EntityType.AAP_SAN,
           entityUuid = sanUuid,
@@ -101,24 +100,12 @@ class RollbackTest : IntegrationTestBase() {
     assertThat(planVersion?.createdBy).isEqualTo(OasysEvent.ROLLED_BACK)
   }
 
-//  @Test
-//  fun `it returns a 409 when the SAN assessment is already rolled back`() {
-//    stubAssessmentsRollback(409)
-//
-//    val response = request(oasysAssessmentPk)
-//      .expectStatus().isEqualTo(409)
-//      .expectBody(ErrorResponse::class.java)
-//      .returnResult().responseBody
-//
-//    assertThat(response?.userMessage).isEqualTo("Failed to roll back ASSESSMENT entity due to a conflict, Unable to roll back this assessment version")
-//  }
-
   @Test
   fun `it returns a 500 when the sentence plan version does not exist`() {
     val oasysAssessmentPk = getRandomOasysPk()
     val planUuid = UUID.randomUUID()
     oasysAssociationRepository.save(
-      OasysAssociation(
+      OasysAssociationEntity(
         oasysAssessmentPk = oasysAssessmentPk,
         entityType = EntityType.AAP_PLAN,
         entityUuid = planUuid,
@@ -130,7 +117,7 @@ class RollbackTest : IntegrationTestBase() {
       .expectBody(ErrorResponse::class.java)
       .returnResult().responseBody
 
-    assertThat(response?.userMessage).isEqualTo("Failed to roll back AAP_PLAN entity, Unable to update version '2' for entity $planUuid")
+    assertThat(response?.userMessage).isEqualTo("Unable to update version, no previous version found for $planUuid")
   }
 
   @Test

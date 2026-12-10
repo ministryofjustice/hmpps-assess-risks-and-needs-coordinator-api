@@ -1,13 +1,12 @@
 package uk.gov.justice.digital.hmpps.arnscoordinatorapi.integration
 
 import org.assertj.core.api.Assertions.assertThat
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.associations.repository.EntityType
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.associations.repository.OasysAssociation
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.associations.repository.OasysAssociationRepository
-import uk.gov.justice.digital.hmpps.arnscoordinatorapi.oasys.controller.response.OasysGetResponse
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.OasysGetResponse
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.model.EntityType
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysAssociationEntity
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.repository.OasysAssociationRepository
 import java.util.UUID
 
 class EntityGetTest : IntegrationTestBase() {
@@ -15,71 +14,59 @@ class EntityGetTest : IntegrationTestBase() {
   @Autowired
   lateinit var oasysAssociationRepository: OasysAssociationRepository
 
-  @BeforeEach
-  fun setUp() {
-    stubGrantToken()
-    stubAAPQueryAssessment(200, "SENTENCE_PLAN", UUID.fromString("5fa85f64-5717-4562-b3fc-2c963f66afa6"))
-    stubAAPQueryAssessment(200, "STRENGTHS_AND_NEEDS", UUID.fromString("2fa85f64-5717-4562-b3fc-2c963f66afa6"))
-  }
+  private fun get(entityUuid: UUID, entityType: String) = webTestClient.get().uri("/entity/$entityUuid/$entityType")
+    .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
+    .exchange()
 
   @Test
-  fun `it successfully gets an ASSESSMENT or SAN or for an oasys PK linked to a given sp id`() {
+  fun `it only gets the requested entity type for the oasys PK linked to a given entity id`() {
+    val planUuid = aap.createPlan()
+    val sanUuid = aap.createSan()
     val oasysAssessmentPk = getRandomOasysPk()
-    val (planAssociation, sanAssociation) = oasysAssociationRepository.saveAll(
+    oasysAssociationRepository.saveAll(
       listOf(
-        OasysAssociation(
-          oasysAssessmentPk = oasysAssessmentPk,
-          entityType = EntityType.AAP_PLAN,
-          entityUuid = UUID.fromString("5fa85f64-5717-4562-b3fc-2c963f66afa6"),
-        ),
-        OasysAssociation(
-          oasysAssessmentPk = oasysAssessmentPk,
-          entityType = EntityType.AAP_SAN,
-          entityUuid = UUID.fromString("2fa85f64-5717-4562-b3fc-2c963f66afa6"),
-        ),
+        OasysAssociationEntity(oasysAssessmentPk = oasysAssessmentPk, entityType = EntityType.AAP_PLAN, entityUuid = planUuid),
+        OasysAssociationEntity(oasysAssessmentPk = oasysAssessmentPk, entityType = EntityType.AAP_SAN, entityUuid = sanUuid),
       ),
     )
 
-    val sentencePlanResponse = webTestClient.get().uri("/entity/${planAssociation.entityUuid}/AAP_PLAN")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .exchange()
-      .expectStatus().isEqualTo(200)
+    // Looked up via the SAN's UUID, but only the plan is requested (and vice versa)
+    val sentencePlanResponse = get(sanUuid, "AAP_PLAN")
+      .expectStatus().isOk
       .expectBody(OasysGetResponse::class.java)
       .returnResult()
       .responseBody
 
-    val assessmentResponse = webTestClient.get().uri("/entity/${sanAssociation.entityUuid}/AAP_SAN")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .exchange()
-      .expectStatus().isEqualTo(200)
+    val assessmentResponse = get(planUuid, "AAP_SAN")
+      .expectStatus().isOk
       .expectBody(OasysGetResponse::class.java)
       .returnResult()
       .responseBody
 
-    assertThat(assessmentResponse?.sentencePlanId).isEqualTo(UUID(0, 0))
-    assertThat(assessmentResponse?.sanAssessmentId).isNotNull()
-// TODO: Add support for putting these in to the mock response
-//    assertThat(assessmentResponse?.sanAssessmentVersion).isEqualTo(1)
-//    assertThat(assessmentResponse?.sanAssessmentData?.get("q2")).hasFieldOrPropertyWithValue("value", "Question answer &, ', <, >, /, \\, `, \"")
-//    assertThat(assessmentResponse?.sanOasysEquivalent).isEqualTo(mapOf("q2" to "Question answer &, ', <, >, /, \\, `, \""))
-
+    assertThat(sentencePlanResponse?.sentencePlanId).isEqualTo(planUuid)
     assertThat(sentencePlanResponse?.sanAssessmentId).isEqualTo(UUID(0, 0))
-    assertThat(sentencePlanResponse?.sentencePlanId).isNotNull()
+
+    assertThat(assessmentResponse?.sanAssessmentId).isEqualTo(sanUuid)
+    assertThat(assessmentResponse?.sentencePlanId).isEqualTo(UUID(0, 0))
   }
 
   @Test
-  fun `get by entity id returns bad request found`() {
-    webTestClient.get().uri("/entity/5dc85f64-5717-4562-b3fc-2c963f66afa7/INVALID")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .exchange()
-      .expectStatus().isEqualTo(400)
+  fun `get by entity id returns bad request for an unsupported entity type`() {
+    get(UUID.randomUUID(), "INVALID").expectStatus().isBadRequest
   }
 
   @Test
-  fun `get by entity id returns not found`() {
-    webTestClient.get().uri("/entity/5dc85f64-5717-4562-b3fc-2c963f66afa7/AAP_PLAN")
-      .headers(setAuthorisation(roles = listOf("ROLE_STRENGTHS_AND_NEEDS_OASYS")))
-      .exchange()
-      .expectStatus().isEqualTo(404)
+  fun `get by entity id returns not found when the entity has no associations`() {
+    get(UUID.randomUUID(), "AAP_PLAN").expectStatus().isNotFound
+  }
+
+  @Test
+  fun `get by entity id returns not found when the PK has no association of the requested type`() {
+    val planUuid = aap.createPlan()
+    oasysAssociationRepository.save(
+      OasysAssociationEntity(oasysAssessmentPk = getRandomOasysPk(), entityType = EntityType.AAP_PLAN, entityUuid = planUuid),
+    )
+
+    get(planUuid, "AAP_SAN").expectStatus().isNotFound
   }
 }

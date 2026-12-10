@@ -9,22 +9,19 @@ app:
   services:
     hmpps-auth:
       base-url: http://localhost:8090/auth
-    sentence-plan-api:
-      base-url: http://localhost:8091
-    strengths-and-needs-api:
-      base-url: http://localhost:8092
     aap-api:
-      base-url: http://localhost:8093
+      base-url: ${aap-api.base-url:http://localhost:8080}
   client:
-    id: test
-    secret: test
-  strategies:
-    plan: true
-    assessment: true
-    aap-plan: true
-    aap-san: true
+    id: ${CLIENT_ID:hmpps-assess-risks-and-needs-oastub-ui}
+    secret: ${CLIENT_SECRET:clientsecret}
 
 spring:
+  security:
+    oauth2:
+      client:
+        provider:
+          hmpps-auth:
+            token-uri: ${hmpps-auth.base-url:http://localhost:9090/auth}/oauth/token
   datasource:
     url: jdbc:h2:mem:./COORDINATOR;MODE=PostgreSQL;DEFAULT_NULL_ORDERING=HIGH;INIT=CREATE SCHEMA IF NOT EXISTS COORDINATOR
     driver-class-name: org.h2.Driver
@@ -41,6 +38,3 @@ hmpps:
       coordinator:
         queue-name: coordinator-queue
         error-visibility-timeout: 30
-
-plan-type: AAP_PLAN
-assessment-type: AAP_SAN
