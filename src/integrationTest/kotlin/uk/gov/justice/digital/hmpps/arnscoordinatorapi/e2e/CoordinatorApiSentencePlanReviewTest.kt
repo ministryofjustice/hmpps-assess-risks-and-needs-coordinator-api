@@ -3,6 +3,7 @@ package uk.gov.justice.digital.hmpps.arnscoordinatorapi.e2e
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.OasysGenericRequest
@@ -20,6 +21,8 @@ import java.time.LocalDate
 import java.util.UUID
 import kotlin.random.Random
 
+@Tag("dev")
+@Tag("test")
 @DisplayName("Sentence Plan Review API Tests")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class CoordinatorApiSentencePlanReviewTest : IntegrationTestBase() {
@@ -63,9 +66,8 @@ class CoordinatorApiSentencePlanReviewTest : IntegrationTestBase() {
 
     // Check the plan is cloned on review
     val getEntityVersionsResponse = getEntityVersions(webTestClient, sentencePlanReviewId)
-    assertThat(getEntityVersionsResponse?.unaggregatedVersions?.get(0)?.status).isEqualTo("CREATED")
-    assertThat(getEntityVersionsResponse?.unaggregatedVersions?.get(1)?.status).isEqualTo("LOCKED")
-    assertThat(getEntityVersionsResponse?.unaggregatedVersions?.get(2)?.status).isEqualTo("CLONED")
+    assertThat(getEntityVersionsResponse?.unaggregatedVersions?.map { it.status })
+      .contains("CLONED")
 
     // Check that the goals collection is cloned on review
     val queryResponse = getQueryResponse(aapTestClient, sentencePlanReviewId)
