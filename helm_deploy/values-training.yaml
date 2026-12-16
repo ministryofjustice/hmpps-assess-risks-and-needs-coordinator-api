@@ -13,7 +13,7 @@ generic-service:
       SecRuleEngine On
       # Team here grants access to the OpenSearch logs to delve into the cause of the blockage
       SecDefaultAction "phase:2,pass,log,tag:github_team=hmpps-assessments,tag:namespace={{ .Release.Namespace }}"
-      # Disables request body scanning so free-text form fields (goal titles, step descriptions) do not trigger false positives
+      # Rule 920272 (unusual characters) can false-alarm on the JSON bodies OASys sends; skip the raw body for this check only
       SecRuleUpdateTargetById 920272 "!REQUEST_BODY"
       # Change default denial to be a 406 so that we can tell easily that it is modsecurity doing the blocking
       SecRuleUpdateActionById 949110 "t:none,deny,status:406,logdata:%{SERVER_NAME}"
@@ -23,6 +23,8 @@ generic-service:
   env:
     APPLICATIONINSIGHTS_CONFIGURATION_FILE: "applicationinsights.dev.json"
     HMPPS_AUTH_BASE_URL: "https://sign-in-dev.hmpps.service.justice.gov.uk/auth"
+    # Since the coordinator rewrite (#340) both AAP_PLAN and AAP_SAN (SAN v2) entities go through the training AAP API,
+    # so there is no separate SAN or Sentence Plan API URL here
     AAP_API_BASE_URL: "http://hmpps-arns-assessment-platform-api.hmpps-arns-assessment-platform-training.svc.cluster.local"
     HISTORICAL_EVENTS_ENABLED: "false"
 
