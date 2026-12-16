@@ -26,6 +26,6 @@ jobs:
     with:
       channel_id: ${{ vars.SECURITY_ALERTS_SLACK_CHANNEL_ID || 'NO_SLACK' }}
       veracode_package_artifact_name: 'build-results'
-      veracode_artifact_name: '${{ github.event.repository.name }}-veracode.jar'
+      veracode_artifact_name: 'hmpps-arns-coordinator-api-veracode.jar'
     secrets: inherit
     needs: create-artifact
