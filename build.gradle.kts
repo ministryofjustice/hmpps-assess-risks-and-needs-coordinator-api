@@ -86,6 +86,15 @@ tasks.register<Test>("integrationTest") {
   useJUnitPlatform {
     providers.environmentVariable("TEST_TAG").orNull?.let { includeTags(it) }
   }
+
+  testLogging {
+    showStandardStreams = true
+    events("passed", "skipped", "failed")
+
+    showExceptions = true
+    showCauses = true
+    showStackTraces = true
+  }
 }
 
 tasks.named("integrationTest") {
