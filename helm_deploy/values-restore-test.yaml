@@ -25,6 +25,14 @@ generic-service:
     AAP_API_BASE_URL: "https://arns-assessment-platform-api-restore-test.hmpps.service.justice.gov.uk"
     HISTORICAL_EVENTS_ENABLED: "false"
 
+  namespace_secrets:
+    hmpps-assess-risks-and-needs-integrations-rds-instance: null
+    coordinator-rds-restored:
+      APP_DB_ENDPOINT: rds_instance_endpoint
+      APP_DB_NAME: database_name
+      APP_DB_USERNAME: database_username
+      APP_DB_PASSWORD: database_password
+
   allowlist:
     groups:
       - internal
