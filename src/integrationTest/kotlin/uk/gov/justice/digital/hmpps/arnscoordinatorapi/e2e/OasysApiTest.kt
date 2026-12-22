@@ -5,6 +5,8 @@ import org.assertj.core.api.Assertions.within
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.springframework.http.MediaType
+import org.springframework.test.web.reactive.server.expectBody
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.e2e.oasys.CreateOasysHelper.createOasys
 import java.time.Instant
 import java.time.LocalDateTime
@@ -31,5 +33,17 @@ class OasysApiTest : IntegrationTestBase() {
       .toLocalDateTime()
 
     assertThat(sanVersion).isCloseTo(LocalDateTime.now(), within(5, ChronoUnit.SECONDS))
+  }
+
+  @Test
+  fun `modsec not acceptable`() {
+      val errorResponse = webTestClient.post().uri("?q=<script>>alert(1)</script>")
+        .accept(MediaType.APPLICATION_JSON)
+        .exchange()
+        .expectStatus().isEqualTo(406)
+        .expectBody<String>()
+        .returnResult().responseBody
+
+      assertThat(errorResponse).contains("Not Acceptable")
   }
 }
