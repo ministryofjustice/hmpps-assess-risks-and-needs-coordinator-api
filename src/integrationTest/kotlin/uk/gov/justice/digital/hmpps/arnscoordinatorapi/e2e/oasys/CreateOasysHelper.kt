@@ -5,6 +5,7 @@ import org.springframework.test.web.reactive.server.WebTestClient
 import org.springframework.test.web.reactive.server.expectBody
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.AssessmentType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.OasysCreateRequest
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.SanAssessmentType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.dto.OasysUserDetails
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.dto.SubjectDetails
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.OasysVersionedEntityResponse
@@ -18,6 +19,8 @@ object CreateOasysHelper {
     planType: PlanType = PlanType.INITIAL,
     previousOasysSpPk: String? = null,
     previousOasysSanPk: String? = null,
+    sanAssessmentType: SanAssessmentType? = null,
+    oasysData: Map<String, Any?>? = null,
   ): OasysVersionedEntityResponse? {
     val oasysCreateRequest = OasysCreateRequest(
       oasysAssessmentPk = oasysPk,
@@ -29,6 +32,8 @@ object CreateOasysHelper {
       userDetails = OasysUserDetails(id = "test-user", name = "Test User"),
       previousOasysSpPk = previousOasysSpPk,
       previousOasysSanPk = previousOasysSanPk,
+      sanAssessmentType = sanAssessmentType,
+      oasysData = oasysData,
     )
 
     val createResponse = webTestClient.post().uri("/oasys/create")

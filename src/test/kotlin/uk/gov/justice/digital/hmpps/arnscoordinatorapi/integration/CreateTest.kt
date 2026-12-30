@@ -13,6 +13,7 @@ import software.amazon.awssdk.regions.Region
 import software.amazon.awssdk.services.sqs.SqsClient
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.AssessmentType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.OasysCreateRequest
+import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.SanAssessmentType
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.request.dto.OasysUserDetails
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.controller.response.OasysVersionedEntityResponse
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.integrations.aap.api.response.query.SingleValue
@@ -22,6 +23,7 @@ import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.entity.OasysA
 import uk.gov.justice.digital.hmpps.arnscoordinatorapi.persistence.repository.OasysAssociationRepository
 import uk.gov.justice.hmpps.kotlin.common.ErrorResponse
 import java.net.URI
+import java.time.Instant
 import java.util.UUID
 
 class CreateTest : IntegrationTestBase() {
@@ -71,6 +73,8 @@ class CreateTest : IntegrationTestBase() {
     previousOasysSanPk: String? = null,
     previousOasysSpPk: String? = null,
     newPeriodOfSupervision: String? = null,
+    sanAssessmentType: SanAssessmentType? = null,
+    oasysData: Map<String, Any?>? = null,
   ) = OasysCreateRequest(
     oasysAssessmentPk = oasysAssessmentPk,
     previousOasysSanPk = previousOasysSanPk,
@@ -80,6 +84,8 @@ class CreateTest : IntegrationTestBase() {
     assessmentType = assessmentType,
     userDetails = OasysUserDetails(id = "1", name = "Test Name"),
     newPeriodOfSupervision = newPeriodOfSupervision,
+    sanAssessmentType = sanAssessmentType,
+    oasysData = oasysData,
   )
 
   private fun create(request: OasysCreateRequest): WebTestClient.ResponseSpec = webTestClient.post().uri("/oasys/create")
@@ -133,6 +139,21 @@ class CreateTest : IntegrationTestBase() {
   }
 
   @Test
+  fun `it creates a v2 SAN recording the SAN assessment type and created timestamp`() {
+    val requestStartedAt = Instant.now()
+
+    val response = create(
+      request(getRandomOasysPk(), sanAssessmentType = SanAssessmentType.COMMUNITY, oasysData = mapOf("o3-4" to "2")),
+    ).created()
+
+    val san = aap.assessment(response.sanAssessmentId)
+    assertThat(san.formVersion).isEqualTo("v2.0")
+    assertThat(san.properties["SAN_ASSESSMENT_TYPE"]).isEqualTo(SingleValue("COMMUNITY"))
+    assertThat(Instant.parse((san.properties["OASYS_CREATED"] as SingleValue).value)).isBetween(requestStartedAt.minusSeconds(1), Instant.now())
+    assertThat(san.properties).doesNotContainKey("OASYS_LINKED")
+  }
+
+  @Test
   fun `it publishes an OASYS_VERSION_EVENT to SQS when create succeeds`() {
     val oasysAssessmentPk = getRandomOasysPk()
 
@@ -179,6 +200,47 @@ class CreateTest : IntegrationTestBase() {
 
     assertThat(flags(planUuid)).containsExactly("SAN_BETA")
     assertThat(flags(sanUuid)).containsExactly("SAN_BETA")
+  }
+
+  @Test
+  fun `it records the OASys link and SAN assessment type on a linked SAN`() {
+    val previousOasysPk = getRandomOasysPk()
+    val sanUuid = aap.createSan()
+    associate(previousOasysPk, EntityType.AAP_SAN, sanUuid)
+    val requestStartedAt = Instant.now()
+
+    create(request(getRandomOasysPk(), previousOasysSanPk = previousOasysPk, sanAssessmentType = SanAssessmentType.COMMUNITY)).created()
+
+    val san = aap.assessment(sanUuid)
+    assertThat(san.properties["SAN_ASSESSMENT_TYPE"]).isEqualTo(SingleValue("COMMUNITY"))
+    assertThat(Instant.parse((san.properties["OASYS_LINKED"] as SingleValue).value)).isBetween(requestStartedAt.minusSeconds(1), Instant.now())
+  }
+
+  @Test
+  fun `it clears a linked SAN when it moves to a different pathway`() {
+    val previousOasysPk = getRandomOasysPk()
+    val sanUuid = aap.createSan()
+    aap.updateProperties(sanUuid, mapOf("accommodation_section_complete" to AAPTestClient.single("YES")))
+    associate(previousOasysPk, EntityType.AAP_SAN, sanUuid)
+
+    val response = create(request(getRandomOasysPk(), previousOasysSanPk = previousOasysPk, sanAssessmentType = SanAssessmentType.CUSTODY)).created()
+
+    assertThat(response.sanAssessmentId).isEqualTo(sanUuid)
+    val san = aap.assessment(sanUuid)
+    assertThat(san.properties).doesNotContainKey("accommodation_section_complete")
+    assertThat(san.properties["SAN_ASSESSMENT_TYPE"]).isEqualTo(SingleValue("CUSTODY"))
+  }
+
+  @Test
+  fun `it keeps a linked SAN as it is when the pathway is unchanged`() {
+    val previousOasysPk = getRandomOasysPk()
+    val sanUuid = aap.createSan()
+    aap.updateProperties(sanUuid, mapOf("accommodation_section_complete" to AAPTestClient.single("YES")))
+    associate(previousOasysPk, EntityType.AAP_SAN, sanUuid)
+
+    create(request(getRandomOasysPk(), previousOasysSanPk = previousOasysPk, sanAssessmentType = SanAssessmentType.COMMUNITY)).created()
+
+    assertThat(aap.assessment(sanUuid).properties["accommodation_section_complete"]).isEqualTo(SingleValue("YES"))
   }
 
   @Test
